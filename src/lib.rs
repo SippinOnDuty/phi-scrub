@@ -44,20 +44,28 @@ pub fn scrub_core_in_place(out: &mut [u8]) {
 }
 
 const ONES: &[&str] = &[
-    "zero", "oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "double", "triple",
-    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+    "zero", "oh", "o", "naught", "nought", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "double", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
 ];
 const TENS: &[&str] = &[
     "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
-    "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand",
+    "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "triple",
     "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
     "eighteenth", "nineteenth", "twentieth", "thirtieth",
 ];
+/// Words that can sit inside a number without ending it. They are never masked.
+const JOINERS: &[&str] = &["um", "uh", "er", "and", "slash", "dash", "hyphen", "hundred", "thousand"];
 const MONTHS: &[&str] = &[
-    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
-    "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    "january", "february", "april", "june", "july", "august", "september", "october", "november", "december",
+    "jan", "feb", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
 ];
-const TLDS: &[&str] = &["com", "net", "org", "edu", "gov"];
+/// Months that are also everyday words. A lone number word beside one of these is not a date.
+const LOOSE_MONTHS: &[&str] = &["may", "march", "mar"];
+const TLDS: &[&str] = &["com", "net", "org", "edu", "gov", "io", "co", "us", "uk", "ca", "info", "biz", "me", "ai", "health"];
+/// Said between the parts of an email name: "pat underscore doe at ...".
+const NAME_JOINERS: &[&str] = &["dot", "underscore", "dash", "hyphen"];
+/// "at the dot com office" is not an email.
+const NOT_DOMAINS: &[&str] = &["the", "a", "an", "that", "this", "my", "your", "our", "their", "some", "any"];
 
 /// The word without punctuation around it. Borrowed, so nothing is copied.
 fn bare(word: &str) -> &str {
@@ -72,6 +80,10 @@ fn in_list(word: &str, list: &[&str]) -> bool {
     list.iter().any(|w| w.len() == word.len() && w.eq_ignore_ascii_case(word))
 }
 
+fn all_digits(part: &str) -> bool {
+    !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit() || b == MASK)
+}
+
 /// How many digits a word stands for. Zero means it isn't a number.
 fn number_weight(word: &str) -> usize {
     let w = bare(word);
@@ -79,23 +91,28 @@ fn number_weight(word: &str) -> usize {
         Some(b) => b.to_ascii_lowercase(),
         None => return 0,
     };
-    if first.is_ascii_digit() || first == MASK {
-        if w.bytes().all(|b| b.is_ascii_digit() || b == MASK || is_sep(b)) {
+    let digit_start = first.is_ascii_digit() || first == MASK;
+    // Every number word starts with one of these letters. Most words stop here.
+    if !digit_start && !matches!(first, b'z' | b'o' | b't' | b'f' | b's' | b'e' | b'n' | b'd') {
+        return 0;
+    }
+    if digit_start {
+        // "555", "555,010,0199", "(555)010"
+        if w.bytes().all(|b| b.is_ascii_digit() || b == MASK || is_sep(b) || b == b',') {
             return w.bytes().filter(|b| b.is_ascii_digit() || *b == MASK).count();
         }
         // "5th", "22nd"
         let digits = w.bytes().take_while(|b| b.is_ascii_digit()).count();
-        let tail = &w[digits..];
-        let ordinal = ["st", "nd", "rd", "th"].iter().any(|t| t.eq_ignore_ascii_case(tail));
-        return if digits > 0 && ordinal { digits } else { 0 };
+        if ["st", "nd", "rd", "th"].iter().any(|t| t.eq_ignore_ascii_case(&w[digits..])) {
+            return digits;
+        }
     }
-    // Every number word starts with one of these letters. Most words stop here.
-    if !matches!(first, b'z' | b'o' | b't' | b'f' | b's' | b'e' | b'n' | b'd' | b'h') {
-        return 0;
-    }
+    // "twenty-one", "555-oh-one-two"
     let mut total = 0;
     for part in w.split('-') {
-        if in_list(part, ONES) {
+        if all_digits(part) {
+            total += part.len();
+        } else if in_list(part, ONES) {
             total += 1;
         } else if in_list(part, TENS) {
             total += 2;
@@ -104,6 +121,18 @@ fn number_weight(word: &str) -> usize {
         }
     }
     total
+}
+
+/// "1/2/90", "01-02-1990": a date by its form alone.
+fn is_date(word: &str) -> bool {
+    let w = bare(word);
+    let sep = if w.contains('/') { '/' } else { '-' };
+    let mut parts = w.split(sep);
+    let (a, b, c) = (parts.next(), parts.next(), parts.next());
+    let ok = |p: Option<&str>, lo: usize, hi: usize| {
+        p.map_or(false, |p| p.len() >= lo && p.len() <= hi && p.bytes().all(|x| x.is_ascii_digit()))
+    };
+    parts.next().is_none() && ok(a, 1, 2) && ok(b, 1, 2) && ok(c, 2, 4)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -122,6 +151,25 @@ fn word<'a>(p: Piece<'a>) -> &'a str {
     }
 }
 
+fn weight(p: Piece) -> usize {
+    match p {
+        Piece::Keep(w) => number_weight(w),
+        _ => 0,
+    }
+}
+
+/// Punctuation by itself, or a word like "um" or "slash", can sit inside a number.
+fn joins(p: Piece) -> bool {
+    match p {
+        Piece::Keep(w) => bare(w).is_empty() || in_list(bare(w), JOINERS),
+        _ => false,
+    }
+}
+
+fn tld_at(pieces: &[Piece], k: usize) -> bool {
+    k + 1 < pieces.len() && is(word(pieces[k]), "dot") && in_list(bare(word(pieces[k + 1])), TLDS)
+}
+
 /// `scrub_core`, then numbers and emails as people say them. One line in, one
 /// line out. Runs of spaces collapse to one.
 pub fn scrub_transcript(line: &str) -> String {
@@ -130,74 +178,97 @@ pub fn scrub_transcript(line: &str) -> String {
     let core = std::str::from_utf8(&core).expect("masking digits keeps text valid");
     let mut pieces: Vec<Piece> = core.split_whitespace().map(Piece::Keep).collect();
 
-    // Typed emails.
+    // Typed emails, and dates that are dates by their form.
     for p in pieces.iter_mut() {
         if let Piece::Keep(w) = *p {
-            if let Some(at) = w.find('@') {
-                if at > 0 && w[at..].contains('.') {
-                    *p = Piece::Email;
-                }
+            match w.find('@') {
+                Some(at) if at > 0 && at + 1 < w.len() => *p = Piece::Email,
+                _ if is_date(w) => *p = Piece::Hide(w),
+                _ => {}
             }
         }
     }
 
-    // Spoken emails: "... at gmail dot com".
-    let mut spoken = false;
-    let mut i = 0;
-    while i < pieces.len() {
-        if is(word(pieces[i]), "at") {
-            let end = (i + 1..pieces.len().min(i + 6)).find(|&j| {
-                is(word(pieces[j]), "dot") && j + 1 < pieces.len() && in_list(bare(word(pieces[j + 1])), TLDS)
-            });
-            if let Some(dot) = end {
-                // The name before "at": one word, plus any "word dot" pairs before it.
-                let mut start = i.saturating_sub(1);
-                while start >= 2 && is(word(pieces[start - 1]), "dot") {
-                    start -= 2;
-                }
-                for p in &mut pieces[start..=dot + 1] {
-                    *p = Piece::Gone;
-                }
-                pieces[start] = Piece::Email;
-                spoken = true;
-                i = dot + 1;
+    // Spoken emails: "pat dot doe at example dot com", "pat at example.com".
+    let mut cut = false;
+    let mut i = 1;
+    while i + 1 < pieces.len() {
+        if !is(word(pieces[i]), "at") || word(pieces[i - 1]).is_empty() {
+            i += 1;
+            continue;
+        }
+        let domain = bare(word(pieces[i + 1]));
+        // The domain is one word, then "dot <ending>", possibly more than once: "example dot co dot uk".
+        let mut end = None;
+        if !domain.is_empty() && !in_list(domain, NOT_DOMAINS) {
+            let mut k = i + 2;
+            while tld_at(&pieces, k) {
+                end = Some(k + 1);
+                k += 2;
             }
+            // Or the domain was typed whole: "example.com".
+            if end.is_none() {
+                if let Some(dot) = domain.rfind('.') {
+                    if dot > 0 && in_list(&domain[dot + 1..], TLDS) {
+                        end = Some(i + 1);
+                    }
+                }
+            }
+        }
+        if let Some(last) = end {
+            // The name before "at": one word, plus any "word dot" or "word underscore" pairs before it.
+            let mut start = i - 1;
+            while start >= 2 && in_list(bare(word(pieces[start - 1])), NAME_JOINERS) && !word(pieces[start - 2]).is_empty() {
+                start -= 2;
+            }
+            for p in &mut pieces[start..=last] {
+                *p = Piece::Gone;
+            }
+            pieces[start] = Piece::Email;
+            cut = true;
+            i = last;
         }
         i += 1;
     }
-    if spoken {
+    if cut {
         pieces.retain(|p| *p != Piece::Gone);
     }
 
-    // Spoken or mixed numbers.
-    let weight = |p: Piece| match p {
-        Piece::Keep(w) => number_weight(w),
-        _ => 0,
-    };
+    // Spoken or mixed numbers. A run is number words, with at most one joiner between any two.
     let mut i = 0;
     while i < pieces.len() {
-        let first = weight(pieces[i]);
-        if first == 0 {
+        if weight(pieces[i]) == 0 {
             i += 1;
             continue;
         }
         let start = i;
         let mut total = 0;
-        while i < pieces.len() {
-            let w = if i == start { first } else { weight(pieces[i]) };
-            if w == 0 {
-                break;
-            }
-            total += w;
+        let mut has_digit = false;
+        loop {
+            total += weight(pieces[i]);
+            has_digit |= word(pieces[i]).bytes().any(|b| b.is_ascii_digit() || b == MASK);
             i += 1;
+            if i < pieces.len() && weight(pieces[i]) > 0 {
+                continue;
+            }
+            if i + 1 < pieces.len() && joins(pieces[i]) && weight(pieces[i + 1]) > 0 {
+                i += 1;
+                continue;
+            }
+            break;
         }
-        let is_month = |k: usize| in_list(bare(word(pieces[k])), MONTHS);
-        let dated = (start > 0 && is_month(start - 1))
-            || (i < pieces.len() && is_month(i))
-            || (i + 1 < pieces.len() && is(word(pieces[i]), "of") && is_month(i + 1));
-        if total >= MIN_DIGITS || (dated && total >= 1) {
+        let month = |k: usize, list: &[&str]| in_list(bare(word(pieces[k])), list);
+        let beside = |list: &[&str]| {
+            (start > 0 && month(start - 1, list))
+                || (i < pieces.len() && month(i, list))
+                || (i + 1 < pieces.len() && is(word(pieces[i]), "of") && month(i + 1, list))
+        };
+        let dated = beside(MONTHS) || (beside(LOOSE_MONTHS) && (total >= 2 || has_digit));
+        if total >= MIN_DIGITS || dated {
             for p in &mut pieces[start..i] {
-                *p = Piece::Hide(word(*p));
+                if weight(*p) > 0 {
+                    *p = Piece::Hide(word(*p));
+                }
             }
         }
     }
@@ -210,15 +281,29 @@ pub fn scrub_transcript(line: &str) -> String {
         match p {
             Piece::Keep(w) => out.push_str(w),
             Piece::Email => out.push_str("[email]"),
-            Piece::Hide(w) if w.bytes().any(|b| b.is_ascii_digit()) => {
-                out.extend(w.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }))
-            }
-            Piece::Hide(w) if w.contains('#') => out.push_str(w),
-            Piece::Hide(_) => out.push('#'),
+            Piece::Hide(w) => hide(w, &mut out),
             Piece::Gone => {}
         }
     }
     out
+}
+
+/// Write a number word masked. Digits become `#` one for one. A spelled number becomes one `#`.
+fn hide(w: &str, out: &mut String) {
+    let lead = w.len() - w.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '#').len();
+    let body = bare(w);
+    out.push_str(&w[..lead]);
+    for (n, part) in body.split('-').enumerate() {
+        if n > 0 {
+            out.push('-');
+        }
+        if part.bytes().any(|b| b.is_ascii_digit() || b == MASK) {
+            out.extend(part.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }));
+        } else {
+            out.push('#');
+        }
+    }
+    out.push_str(&w[lead + body.len()..]);
 }
 
 #[cfg(test)]
@@ -307,13 +392,57 @@ mod tests {
 
     #[test]
     fn mixed_case_and_punctuation() {
-        assert_eq!(scrub_transcript("It's FIVE Five five, oh One zero. Oh one NINE nine!"), "It's # # # # # # # # # #");
+        assert_eq!(scrub_transcript("It's FIVE Five five, oh One zero. Oh one NINE nine!"), "It's # # #, # # #. # # # #!");
         assert_eq!(scrub_transcript("Born on the 3RD of June, okay"), "Born on the #RD of June, okay");
         assert_eq!(scrub_transcript("write to Pat at Example DOT Com now"), "write to [email] now");
-        assert_eq!(scrub_transcript("twenty-one twenty-two twenty-three and done"), "# # # and done");
+        assert_eq!(scrub_transcript("twenty-one twenty-two twenty-three and done"), "#-# #-# #-# and done");
         assert_eq!(scrub_transcript("café número 555 010 0199 señor"), "café número ### ### #### señor");
         assert_eq!(scrub_transcript("   spaced    out   words   "), "spaced out words");
         assert_eq!(scrub_transcript(""), "");
+    }
+
+    #[test]
+    fn numbers_said_the_awkward_ways() {
+        let t = scrub_transcript;
+        // "o" for zero, fillers and commas inside the number.
+        assert_eq!(t("five five five o one zero o one nine nine"), "# # # # # # # # # #");
+        assert_eq!(t("five five five um oh one zero oh one nine nine"), "# # # um # # # # # # #");
+        assert_eq!(t("five five five oh um one zero oh one nine nine"), "# # # # um # # # # # #");
+        assert_eq!(t("it's 555,010,0199 okay"), "it's ###,###,#### okay");
+        assert_eq!(t("5 5 5 , 0 1 0 0 1 9 9"), "# # # , # # # # # # #");
+        assert_eq!(t("triple five double oh one nine"), "# # # # # #");
+        assert_eq!(t("555-oh-one-two-three-four"), "###-#-#-#-#-#");
+        // Dates said with slashes, and typed short.
+        assert_eq!(t("zero one slash zero two slash nineteen ninety"), "# # slash # # slash # #");
+        assert_eq!(t("dob 1/2/90 and 01-02-1990"), "dob #/#/## and ##-##-####");
+        // Quantities are not identifiers.
+        assert_eq!(t("one hundred twenty thousand dollars"), "one hundred twenty thousand dollars");
+        assert_eq!(t("about two and a half years"), "about two and a half years");
+    }
+
+    #[test]
+    fn emails_said_the_awkward_ways() {
+        let t = scrub_transcript;
+        assert_eq!(t("it's pat underscore doe at example dot com"), "it's [email]");
+        assert_eq!(t("pat at example dot co dot uk thanks"), "[email] thanks");
+        assert_eq!(t("send to pat at example.com please"), "send to [email] please");
+        assert_eq!(t("reach me on pat@example now"), "reach me on [email] now");
+        assert_eq!(t("pat at example dot io"), "[email]");
+        // Not emails.
+        assert_eq!(t("we met at the dot com office"), "we met at the dot com office");
+        assert_eq!(t("i'll be at home"), "i'll be at home");
+        assert_eq!(t("look at this"), "look at this");
+    }
+
+    #[test]
+    fn months_that_are_also_words() {
+        let t = scrub_transcript;
+        assert_eq!(t("no one may enter"), "no one may enter");
+        assert_eq!(t("the first may take a week"), "the first may take a week");
+        assert_eq!(t("we march on one day"), "we march on one day");
+        assert_eq!(t("born may 5th 1988"), "born may #th ####");
+        assert_eq!(t("may second nineteen ninety"), "may # # #");
+        assert_eq!(t("june first"), "june #");
     }
 
     #[test]
@@ -326,6 +455,11 @@ mod tests {
             "do you take aetna",
             "we met at the clinic",
             "one two three testing",
+            "one day at a time",
+            "second of all i need help",
+            "May I have one second",
+            "i called at nine and again at ten",
+            "room 12 on floor 3",
         ] {
             assert_eq!(scrub_transcript(s), s);
         }

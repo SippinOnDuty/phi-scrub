@@ -1,6 +1,6 @@
 # phi-scrub
 
-**Strip phone numbers, SSNs, birth dates and emails out of call and chat text. Typed or spoken. About 870,000 lines a second on one core.**
+**Strip phone numbers, SSNs, birth dates and emails out of call and chat text. Typed or spoken. About 650,000 lines a second on one core.**
 
 Built by Sam Staples at [DIAL3D](https://dial3d.ai), where we run voice and chat agents for behavioral health treatment centers.
 
@@ -22,10 +22,10 @@ do you take aetna
 
 ## Why you'd use it
 
-- **It hears numbers.** Digits, number words, and mixes of both: `555 oh one two three four`.
-- **It's fast enough to forget about.** One pass, no regex engine, no model, no network. Put it in front of your logs, your analytics, or your training data.
-- **It leaves the rest alone.** "He's been using for two or three years" and "a thirty day program" come out untouched. A ZIP code and a year stay readable.
-- **The core rule is small enough to prove.** It's eight lines of logic with a written spec, and every theorem in that spec is checked on 200,000 random inputs in the test suite. A machine-checked proof in [Rattle](https://github.com/anthropics/rattle) is in progress.
+- **It hears numbers.** Digits, number words, and mixes of both: `555 oh one two three four`. It keeps going through an "um", a spoken "slash", and "o" for zero.
+- **It's fast enough to forget about.** Linear time, no regex engine, no model, no network. Put it in front of your transcripts, your analytics, or your training data.
+- **It leaves ordinary talk alone.** "He's been using for two or three years", "a thirty day program" and "one hundred twenty thousand dollars" come out untouched. A ZIP code and a year stay readable.
+- **The core rule is small enough to prove.** It's about twenty lines with a written spec, and the spec's rules are checked on 200,000 random inputs in the test suite. A machine-checked proof in [Rattle](https://github.com/anthropics/rattle) is in progress.
 - **No dependencies.** The library is plain Rust and builds anywhere Rust does.
 
 ## What it catches
@@ -36,14 +36,27 @@ do you take aetna
 | Spoken phone numbers: `five five five oh one...` | `# # # # ...` |
 | SSNs: `000-00-0000` | `###-##-####` |
 | Dates next to a month: `March 5th 1988`, `the 3rd of June` | `March #th ####` |
+| Dates by their form: `1/2/90`, `01-02-1990` | `#/#/##` |
 | Spoken dates: `january second nineteen ninety` | `january # # #` |
 | Emails: `pat.doe@example.com` | `[email]` |
 | Spoken emails: `pat dot doe at example dot com` | `[email]` |
-| Any run of 7 or more digits, however it's split up | masked |
+| Any run of 7 or more digits split by spaces, `-`, `.`, `/`, commas or brackets | masked |
 
 ## What it doesn't catch
 
-Names, street addresses, and anything else that isn't a number or an email. Short numbers with no month beside them, like `1/2/90`, pass through. If you need names gone too, pair this with a name step. This is one layer, not a compliance program.
+Be clear-eyed about this before you rely on it.
+
+- **Names and street addresses.** It only knows numbers and emails. Pair it with a name step if you need names gone.
+- **A spoken email with a two-word name.** In "john smith at example dot com", "smith" and the address go, and "john" stays.
+- **Numbers broken up by more than one word.** One "um" inside a number is fine. A sentence in the middle is not.
+- **Short numbers with no date shape.** A lone "five five five" or a 6-digit code passes through.
+- **Digits that aren't ASCII.** Fullwidth and other scripts' digits are not masked.
+
+## What it masks that you might not expect
+
+The core rule doesn't know what a number means. Any run of 7 or more digits goes, which includes long timestamps, IP addresses and order numbers. That's the trade: it can't tell a phone number from an invoice number, so it hides both.
+
+This is one layer, not a compliance program.
 
 ## Speed
 
@@ -52,7 +65,7 @@ Measured with `cargo run --release --example bench` on made-up call lines, one c
 | Mode | Throughput | Per line |
 | --- | --- | --- |
 | Core rule, in place | about 600 MB/s, 8.7 million lines/s | 115 ns |
-| Full transcript mode, spoken numbers and emails | about 60 MB/s, 870,000 lines/s | 1.1 µs |
+| Full transcript mode, spoken numbers and emails | about 45 MB/s, 650,000 lines/s | 1.5 µs |
 
 An hour-long call transcript scrubs in about a millisecond. Run the bench on your own machine before you quote these.
 
@@ -63,7 +76,7 @@ Command line, one line in and one line out:
 ```
 cargo install --git https://github.com/SippinOnDuty/phi-scrub
 phi-scrub < transcript.txt > clean.txt
-phi-scrub --core < typed.txt        # only the proven digit rule, byte for byte
+phi-scrub --core < typed.txt        # only the core digit rule: same bytes out, digits masked
 ```
 
 Library:
@@ -80,7 +93,7 @@ assert_eq!(buf, b"ssn ###-##-####");
 
 ## Two layers, and how far to trust each
 
-**The core rule** is in [SPEC.md](SPEC.md). In any run of digits and separators holding 7 or more digits, every digit becomes `#`. The spec states six theorems: nothing leaks, only digits change, length is kept, running it twice changes nothing, it always finishes, and short numbers are never touched. The tests check all six on 200,000 random inputs. This is the part being proven in Rattle.
+**The core rule** is in [SPEC.md](SPEC.md). In any run of digits and separators holding 7 or more digits, every digit becomes `#`. The spec states six rules: nothing leaks, only digits change, length is kept, running it twice changes nothing, it always finishes, and short numbers are never touched. The tests check five of them directly on 200,000 random inputs. "Always finishes" is only seen, not proven, until the Rattle proof is done.
 
 **The spoken layer** sits on top and handles number words, dates and emails. It's tested, including against ordinary speech that must not change, but it isn't proven. Treat it as a strong heuristic.
 
@@ -88,7 +101,7 @@ assert_eq!(buf, b"ssn ###-##-####");
 
 [DIAL3D](https://dial3d.ai) builds AI voice and chat agents that answer the phones for addiction and mental health treatment centers. Every one of those calls is someone's worst week, and the numbers that identify them are almost always said out loud. We needed a scrubber that could hear them, fast enough to run on everything, and simple enough to prove. This is it.
 
-Questions or ideas: open an issue, or find Sam Staples at DIAL3D.
+Questions or ideas: open an issue, or email sam@dial3d.ai.
 
 ## License
 

@@ -33,9 +33,9 @@ A US phone number has 10 digits, or 7 without the area code. An SSN has 9. A ful
 
 - Digits written as words ("five five five").
 - Short dates with fewer than 7 digits (`1/2/90`).
-- Numbers split by other characters (`555x0100`, line breaks, commas).
+- Numbers split by other characters (`555x0100`, tabs, line breaks, commas). The transcript layer handles commas.
 - Anything that isn't a number: names, addresses, emails.
 
 ## Trust
 
-The proof ends at Rattle's model of x86 and Linux. Rattle's front end and its proof assistant are trusted, not proven. See Rattle's own threat model.
+A machine-checked proof of these theorems is being written in Rattle. When it lands, it will end at Rattle's model of x86 and Linux, and Rattle's front end and proof assistant are trusted, not proven. Until then the theorems are checked by random testing only.
