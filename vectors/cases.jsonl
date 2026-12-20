@@ -1,0 +1,13 @@
+{"in":"call me at 555-010-0199 tonight","out":"call me at ###-###-#### tonight"}
+{"in":"(555) 010-0142","out":"(###) ###-####"}
+{"in":"ssn 000-00-0000","out":"ssn ###-##-####"}
+{"in":"dob 01/02/1990","out":"dob ##/##/####"}
+{"in":"5550100","out":"#######"}
+{"in":"zip 90210 and year 1990","out":"zip 90210 and year 1990"}
+{"in":"room 12, bed 3","out":"room 12, bed 3"}
+{"in":"1 2 3 4 5 6 7","out":"# # # # # # #"}
+{"in":"123456 then 7","out":"123456 then 7"}
+{"in":"123456, 7","out":"123456, 7"}
+{"in":"","out":""}
+{"in":"no numbers here","out":"no numbers here"}
+{"in":"###-###-####","out":"###-###-####"}
