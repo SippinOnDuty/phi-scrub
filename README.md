@@ -52,7 +52,7 @@ Measured with `cargo run --release --example bench` on made-up call lines, one c
 | Core rule, in place | about 600 MB/s, 8.7 million lines/s | 115 ns |
 | Full transcript mode, spoken numbers and emails | about 60 MB/s, 870,000 lines/s | 1.1 µs |
 
-An hour-long call transcript scrubs in well under a millisecond. Run the bench on your own machine before you quote these.
+An hour-long call transcript scrubs in about a millisecond. Run the bench on your own machine before you quote these.
 
 ## Use it
 
