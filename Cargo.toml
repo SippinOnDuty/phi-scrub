@@ -2,6 +2,8 @@
 name = "phi-scrub"
 version = "0.2.0"
 edition = "2021"
+authors = ["Sam Staples", "DIAL3D"]
+homepage = "https://dial3d.ai"
 license = "Apache-2.0"
 description = "Masks phone numbers, SSNs, dates and emails in call and chat text, typed or spoken."
 repository = "https://github.com/SippinOnDuty/phi-scrub"

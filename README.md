@@ -2,6 +2,8 @@
 
 **Strip phone numbers, SSNs, birth dates and emails out of call and chat text. Typed or spoken. About 870,000 lines a second on one core.**
 
+Built by Sam Staples at [DIAL3D](https://dial3d.ai), where we run voice and chat agents for behavioral health treatment centers.
+
 Most scrubbers look for `555-010-0199`. Real callers say *"five five five, oh one zero, oh one nine nine"*, and speech-to-text writes exactly that. A digit pattern misses it. phi-scrub doesn't.
 
 ```
@@ -84,8 +86,10 @@ assert_eq!(buf, b"ssn ###-##-####");
 
 ## Where it came from
 
-It was built to clean real call transcripts for voice agents in behavioral health, where the numbers that matter are almost always spoken out loud.
+[DIAL3D](https://dial3d.ai) builds AI voice and chat agents that answer the phones for addiction and mental health treatment centers. Every one of those calls is someone's worst week, and the numbers that identify them are almost always said out loud. We needed a scrubber that could hear them, fast enough to run on everything, and simple enough to prove. This is it.
+
+Questions or ideas: open an issue, or find Sam Staples at DIAL3D.
 
 ## License
 
-Apache-2.0
+Apache-2.0. Copyright 2026 DIAL3D.
