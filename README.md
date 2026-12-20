@@ -80,7 +80,7 @@ Caller: we live at ## [x] Street in [x], he's ## and we have Aetna. My number is
 Agent: I saw the pain that caused, and I'm glad you called. Can I get a good callback number?
 ```
 
-It doesn't try to recognise names, because that's the approach that misses the unusual ones. It keeps a closed list of about 8,200 ordinary words, with common first names, last names and city names taken out, and hides everything else. A name goes whatever its spelling or capitals. So does any other unusual word: a drug brand, a company, a typo.
+It doesn't try to recognise names, because that's the approach that misses the unusual ones. It keeps a closed list of about 8,300 ordinary words, with common first names, last names and city names taken out, and hides everything else. A name goes whatever its spelling or capitals. So does any other unusual word: a drug brand, a company, a typo.
 
 Two things hold for every input: no digit is left, and every word left is on the list.
 
