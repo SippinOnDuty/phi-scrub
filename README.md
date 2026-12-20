@@ -39,7 +39,7 @@ do you take aetna
 - **Anywhere numbers are said over the phone.** Card numbers, account numbers and member IDs fall under the same rule, so it fits banks, insurers and collections as well as healthcare.
 - **The live path.** It's fast enough to mask a transcript before it's shown on a screen or stored.
 
-It removes numbers and emails, not names. For training data, use `--strict` and pair it with a name step.
+The default mode removes numbers and emails, not names. For training data, use `--training`, which takes names and every leftover number too.
 
 ## What it catches
 
@@ -69,11 +69,30 @@ he's been using for # or # years, no one knew
 
 One thing holds for every input in strict mode: no digit is left in the output. Number words go too. The few that are usually not numbers ("no one", "oh well", "one second", "at first") stay unless a number sits beside them.
 
+## Training mode: names go too
+
+A model you fine-tune shouldn't learn anyone's name. `--training` is strict mode plus one more step: every word that isn't everyday English becomes `[x]`.
+
+```
+$ phi-scrub --training < call.txt
+Caller: This is [x] [x], I'm calling about my son [x]. He relapsed on fentanyl last week.
+Caller: we live at ## [x] Street in [x], he's ## and we have Aetna. My number is # # # # # # # # # #.
+Agent: I saw the pain that caused, and I'm glad you called. Can I get a good callback number?
+```
+
+It doesn't try to recognise names, because that's the approach that misses the unusual ones. It keeps a closed list of about 8,200 ordinary words, with common first names, last names and city names taken out, and hides everything else. A name goes whatever its spelling or capitals. So does any other unusual word: a drug brand, a company, a typo.
+
+Two things hold for every input: no digit is left, and every word left is on the list.
+
+What still gets through: a name that is also an ordinary word. "Hope", "Page", "Star" and "Bill" are on the list because people say them all day. Common ones that are mostly names ("Grace", "Rose", "Mark", "Brown", "King", "Young") are off it, so sentences that use those as words lose them. US states are shown, apart from the ones that double as names (Georgia, Virginia, Carolina). Training mode is one-way: what's hidden is gone.
+
 ## What it doesn't catch
+
+These are about the default mode. Strict and training modes close the number gaps below.
 
 Be clear-eyed about this before you rely on it.
 
-- **Names and street addresses.** It only knows numbers and emails. Pair it with a name step if you need names gone.
+- **Names and street addresses.** The default mode only knows numbers and emails. Use `--training` if you need names gone.
 - **A spoken email with a two-word name.** In "john smith at example dot com", "smith" and the address go, and "john" stays.
 - **Numbers broken up by more than one word.** One "um" inside a number is fine. A sentence in the middle is not.
 - **Short numbers with no date shape.** A lone "five five five" or a 6-digit code passes through.
@@ -111,6 +130,7 @@ Command line, one line in and one line out:
 cargo install --git https://github.com/SippinOnDuty/phi-scrub
 phi-scrub < transcript.txt > clean.txt
 phi-scrub --strict < transcript.txt # every number goes: ZIPs, years, ages, amounts
+phi-scrub --training < transcript.txt # strict, and names and unusual words become [x]
 phi-scrub --core < typed.txt        # only the core digit rule: same bytes out, digits masked
 ```
 
@@ -122,6 +142,9 @@ assert_eq!(clean, "my number is # # # # # # # # # #");
 
 let strict = phi_scrub::scrub_strict("she's 34 and sober since 2019");
 assert_eq!(strict, "she's ## and sober since ####");
+
+let training = phi_scrub::scrub_training("this is Kayla calling about my son");
+assert_eq!(training, "this is [x] calling about my son");
 
 // The core rule works on raw bytes, in place, with no allocation.
 let mut buf = b"ssn 000-00-0000".to_vec();
@@ -136,6 +159,7 @@ assert_eq!(buf, b"ssn ###-##-####");
 | Core rule (typed numbers) | Yes | Yes, machine-proven |
 | Spoken numbers, dates, emails | Yes | In progress |
 | Strict mode | Yes | In progress |
+| Training mode (names) | Yes | In progress |
 | Runs on | Anywhere Rust builds | x86-64 Linux |
 | Use it as | A library or a command line tool | A command line tool: text in, text out |
 | Status | Use this one | Research preview. The Rattle team says not to use Rattle in production yet. |

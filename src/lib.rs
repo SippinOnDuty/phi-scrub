@@ -376,6 +376,86 @@ pub fn scrub_strict(line: &str) -> String {
     out
 }
 
+const CONTRACTIONS: &[&str] = &[
+    "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "haven't", "hasn't", "hadn't", "won't",
+    "wouldn't", "can't", "couldn't", "shouldn't", "i'm", "i've", "i'll", "i'd", "you're", "you've", "you'll", "you'd",
+    "he's", "she's", "it's", "we're", "we've", "we'll", "they're", "they've", "they'll", "that's", "what's",
+    "where's", "who's", "how's", "there's", "let's", "y'all", "ain't",
+];
+const KEEP: &[&str] = &[
+    "son", "aunt", "grandma", "grandpa", "grandmother", "grandfather", "guys", "child", "friend", "boyfriend",
+    "fiance", "nephew", "niece", "cousin", "yep", "nope", "hi", "hey", "email", "voicemail", "relapsed", "fentanyl",
+    "heroin", "meth", "cocaine", "opioid", "opioids", "suboxone", "methadone", "bipolar", "ptsd", "adhd", "aetna",
+    "cigna", "humana", "anthem", "tricare", "kaiser", "ambetter", "molina", "born", "january", "february", "july",
+    "september", "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+    "sunday", "dr", "mr", "mrs", "ms", "caller", "callback",
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    // Words call logs and CRMs use for status and channel.
+    "inbound", "outbound", "webform", "queued", "ringing", "discharged", "unqualified", "english", "spanish", "bot",
+    // States, less the ones that are also common first or last names (Georgia, Virginia, Carolina, Washington...).
+    "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida",
+    "hawaii", "idaho", "illinois", "iowa", "kansas", "kentucky", "louisiana", "maine", "maryland", "massachusetts",
+    "michigan", "minnesota", "mississippi", "missouri", "nebraska", "nevada", "ohio", "oklahoma", "oregon",
+    "pennsylvania", "tennessee", "texas", "utah", "vermont", "wisconsin", "wyoming",
+];
+
+fn everyday() -> &'static std::collections::HashSet<&'static str> {
+    static WORDS: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
+    WORDS.get_or_init(|| include_str!("../words.txt").lines().map(str::trim).filter(|w| !w.is_empty()).chain(KEEP.iter().copied()).collect())
+}
+
+/// Is this word on the everyday list? Contractions, possessives and hyphenated pairs of everyday words count.
+fn everyday_word(word: &str) -> bool {
+    if !word.is_ascii() {
+        return false;
+    }
+    let lower = word.to_ascii_lowercase();
+    if CONTRACTIONS.contains(&lower.as_str()) {
+        return true;
+    }
+    let base = lower.strip_suffix("'s").unwrap_or(&lower);
+    !base.is_empty() && base.split('-').all(|p| everyday().contains(p))
+}
+
+/// What a hidden word becomes in training mode.
+pub const HIDDEN: &str = "[x]";
+
+/// Training mode: strict mode, then every word that is not everyday English becomes `[x]`.
+///
+/// It does not try to recognise names. It keeps a closed list of about 8,000 ordinary words,
+/// with common first names, last names and city names taken out, and hides everything else.
+/// So a name goes whatever its spelling or capitals, and so does any other unusual word.
+///
+/// What holds for every input: each word left in the output is on the everyday list.
+pub fn scrub_training(line: &str) -> String {
+    let strict = scrub_strict(line);
+    let mut out = String::with_capacity(strict.len());
+    for (n, piece) in strict.split(' ').enumerate() {
+        if n > 0 {
+            out.push(' ');
+        }
+        let keep = |c: char| c.is_alphanumeric() || c == '#';
+        let start = piece.find(keep).unwrap_or(piece.len());
+        let end = piece.rfind(keep).map_or(start, |i| i + piece[i..].chars().next().map_or(1, char::len_utf8));
+        let (mut lead, mut core, mut tail) = (&piece[..start], &piece[start..end], &piece[end..]);
+        // Only plain punctuation may sit outside a word. Letter-like symbols are hidden with it.
+        if !lead.is_ascii() || !tail.is_ascii() {
+            (lead, core, tail) = ("", piece, "");
+        }
+        // A mask the earlier passes wrote: only `#`, punctuation, and at most an ordinal ending.
+        let letters: String = core.chars().filter(|c| c.is_alphanumeric()).collect();
+        let mask = core.contains('#') && matches!(letters.to_ascii_lowercase().as_str(), "" | "st" | "nd" | "rd" | "th");
+        out.push_str(lead);
+        if core.is_empty() || mask || everyday_word(&core.replace('’', "'")) {
+            out.push_str(core);
+        } else {
+            out.push_str(HIDDEN);
+        }
+        out.push_str(tail);
+    }
+    out
+}
+
 /// Write a number word masked. Digits become `#` one for one. A spelled number becomes one `#`.
 fn hide(w: &str, out: &mut String) {
     let lead = w.len() - w.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '#').len();
@@ -584,6 +664,47 @@ mod tests {
             }
             let out = scrub_strict(&line);
             assert!(!out.bytes().any(|b| b.is_ascii_digit()), "{line:?} -> {out:?}");
+        }
+    }
+
+    #[test]
+    fn training_mode_hides_names_and_numbers() {
+        for (line, want) in [
+            ("this is Kayla Okonkwo calling about my son tyler", "this is [x] [x] calling about my son [x]"),
+            ("THIS IS KAYLA", "THIS IS [x]"),
+            ("we live at 12 Oak Street in Springfield", "we live at ## [x] Street in [x]"),
+            ("Dr. Okonkwo-Reyes saw her on March 5th 1988", "Dr. [x] saw her on March #th ####"),
+            ("she's 34, has aetna, relapsed on fentanyl two weeks ago", "she's ##, has aetna, relapsed on fentanyl # weeks ago"),
+            ("email kayla@example.com or call 555-010-0199", "email [email] or call ###-###-####"),
+            ("ask for cj in apt 4b", "ask for [x] in apt [x]"),
+            ("do you take medicaid in texas", "do you take medicaid in texas"),
+            ("my sister georgia is in virginia", "my sister [x] is in [x]"),
+            ("\u{1F1F0}\u{1F1E6} called", "[x] called"),
+            ("#smith and [email]smith", "[x] and [[x]"),
+        ] {
+            assert_eq!(scrub_training(line), want, "{line}");
+        }
+        // Every word left is an everyday word, whatever the input.
+        let mut seed: u64 = 0x2545F4914F6CDD1D;
+        let parts = ["kayla", "Okonkwo", "son", "the", "12", "five", "o'brien", "é", "#", "a-b", "smith's", "x9", ".", ",", "(", "@", "may", "it's", "zzz", "[x]", "\u{1F170}"];
+        for _ in 0..50_000 {
+            let mut line = String::new();
+            for _ in 0..8 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                line.push_str(parts[(seed >> 11) as usize % parts.len()]);
+                if seed & 3 != 0 {
+                    line.push(' ');
+                }
+            }
+            let out = scrub_training(&line);
+            assert!(!out.bytes().any(|b| b.is_ascii_digit()), "{line:?} -> {out:?}");
+            for word in out.replace("[x]", " ").replace("[email]", " ").split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '-')) {
+                let word = word.trim_matches(|c| c == '\'' || c == '-');
+                let ordinal = ["st", "nd", "rd", "th"].contains(&word);
+                assert!(word.is_empty() || ordinal || everyday_word(word), "{line:?} -> {out:?} ({word:?})");
+            }
         }
     }
 
