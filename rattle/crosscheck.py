@@ -13,4 +13,4 @@ random.seed(20261219)
 ALPHABET = "0123456789" * 4 + " -./()" * 3 + " ,_:x#ab\t"
 out = sys.stdout.buffer
 for _ in range(2_000_000):
-    out.write("".join(random.choice(ALPHABET) for _ in range(random.randint(0, 40))) + "\n").encode("ascii"))
+    out.write(("".join(random.choice(ALPHABET) for _ in range(random.randint(0, 40))) + "\n").encode("ascii"))
