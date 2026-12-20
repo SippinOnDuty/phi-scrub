@@ -158,23 +158,36 @@ assert_eq!(buf, b"ssn ###-##-####");
 
 ## Rust and Rattle
 
+The whole scrubber exists in both languages, and they give the same bytes.
+
 | | Rust | Rattle |
 | --- | --- | --- |
 | Core rule (typed numbers) | Yes | Yes, machine-proven |
-| Spoken numbers, dates, emails | Yes | In progress |
-| Strict mode | Yes | In progress |
-| Training mode (names) | Yes | In progress |
+| Spoken numbers, dates, emails | Yes | Yes |
+| Strict mode | Yes | Yes |
+| Training mode (names) | Yes | Yes |
 | Runs on | Anywhere Rust builds | x86-64 Linux |
 | Use it as | A library or a command line tool | A command line tool: text in, text out |
 | Status | Use this one | Research preview. The Rattle team says not to use Rattle in production yet. |
 
-The Rattle program is in [rattle/phi_scrub](rattle/phi_scrub). To build it, copy that folder into a [Rattle](https://github.com/anthropics/rattle) checkout at `rattle/tests/programs/phi_scrub` and run `bazel build //tests/programs/phi_scrub` from the `rattle` directory. Then:
+On three made-up test files of 200,000 to 1.1 million lines, the two programs gave byte-identical output in all four modes. They differ only on some non-ASCII input, listed in [rattle/PROOF_TRANSCRIPT.md](rattle/PROOF_TRANSCRIPT.md). The one that matters: fullwidth and other non-ASCII digits are masked by Rust's strict mode and not by Rattle's.
+
+What the machine has proven about the Rattle program, for every possible input:
+
+- It never crashes, and the scrub always finishes.
+- It only reads standard input and only writes standard output, and what it writes is exactly the scrub of what it read.
+- Default mode: no line of output holds a run of 7 or more digits.
+- Strict and training modes: no ASCII digit is left anywhere in the output.
+- Training mode: the word table is sorted and the lookup says yes exactly for words in the table.
+
+What is tested, not proven: that the spoken-number, date and email rules catch what they should. Those are judgment rules, and a proof can only say the program follows them.
+
+There are two Rattle programs. [rattle/phi_scrub](rattle/phi_scrub) is the small core rule with the full proof in [rattle/PROOF.md](rattle/PROOF.md). [rattle/phi_scrub_transcript](rattle/phi_scrub_transcript) is the whole scrubber: `--core`, default, `--strict` and `--training`. To build either, copy its folder into a [Rattle](https://github.com/anthropics/rattle) checkout under `rattle/tests/programs/` and run, from the `rattle` directory:
 
 ```
-bazel-bin/tests/programs/phi_scrub/phi_scrub < typed.txt > clean.txt
+bazel build //tests/programs/phi_scrub_transcript
+bazel-bin/tests/programs/phi_scrub_transcript/phi_scrub_transcript --training < call.txt > clean.txt
 ```
-
-It gives the same bytes as `phi-scrub --core`.
 
 ## Two layers, and how far to trust each
 

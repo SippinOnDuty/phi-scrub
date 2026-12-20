@@ -1,0 +1,114 @@
+-- Strict and training mode write no digit: each byte it writes went through `mask_all true`, or is a line feed.
+
+from Rattle.phi_scrub_transcript.specs use
+    NoDigits, NoLeak, all_num, count_digits, lines, digit, is_digit, lines_from, mask_all, spoken_line, strict_line, training_line, transcript, write_line
+from Rattle.phi_scrub_transcript.crate.proofs.Theorems use no_leak
+from Rattle.phi_scrub_transcript.specs use scrub
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+
+count_append : (a b : List ℕ) → count_digits (a ++ b) ≡ count_digits a + count_digits b
+count_append [] _ = grind
+count_append (x ∷ a) b = grind (count_append a b)
+
+masked_clean : (xs : List ℕ) → count_digits (mask_all true xs) ≡ 0
+masked_clean [] = refl
+masked_clean (x ∷ xs) = grind (masked_clean xs)
+
+tail_clean : (out a b : List ℕ)
+    → count_digits out ≡ 0
+    → count_digits ((out ++ mask_all true a) ++ mask_all true b) ≡ 0
+tail_clean out a b clean =
+    omega only (clean, count_append (out ++ mask_all true a) (mask_all true b), count_append out (mask_all true a),
+      masked_clean a, masked_clean b)
+
+line_clean : (out text ending : List ℕ) (mode : ℕ)
+    → 0 < mode
+    → count_digits out ≡ 0
+    → count_digits (write_line out text ending mode) ≡ 0
+line_clean out text ending mode strict clean =
+    let tail = tail_clean out (strict_line [] (spoken_line text)) ending clean in
+    let other = tail_clean out (training_line [] (strict_line [] (spoken_line text))) ending clean in
+    grind only (tail, other, strict)
+
+lines_clean : (mode : ℕ) (input out : List ℕ) (i from stop : ℕ) (rest : List ℕ)
+    → 0 < mode
+    → count_digits out ≡ 0
+    → count_digits (lines_from mode input out i from stop rest) ≡ 0
+lines_clean mode input out i from stop [] strict clean =
+    let line = line_clean out (drop from (take stop input)) (drop stop (take i input)) mode strict clean in
+    grind_qf only (line, clean)
+lines_clean mode input out i from stop (b ∷ rest) strict clean =
+    let line = line_clean out (drop from (take stop input)) (drop stop (take i input)) mode strict clean in
+    let more : count_digits (write_line out (drop from (take stop input)) (drop stop (take i input)) mode ++ [ 10 ]) ≡ 0 =
+      omega only (line, count_append (write_line out (drop from (take stop input)) (drop stop (take i input)) mode) [ 10 ]) in
+    grind_qf only (lines_clean mode input (write_line out (drop from (take stop input)) (drop stop (take i input)) mode ++ [ 10 ]) (i + 1) (i + 1) (i + 1) rest strict more,
+      lines_clean mode input out (i + 1) from (cond (eqb b 13) stop (i + 1)) rest strict clean)
+
+clean_items : (xs : List ℕ) → count_digits xs ≡ 0 → NoDigits xs
+clean_items [] _ i x at = absurd (grind_qf only at)
+clean_items (y ∷ xs) clean zero x at = grind
+clean_items (y ∷ xs) clean (suc i) x at =
+    let rest : count_digits xs ≡ 0 = grind in
+    clean_items xs rest i x at
+
+lines_count : (mode : ℕ) (input : List ℕ) → 0 < mode → count_digits (lines mode input) ≡ 0
+lines_count mode input strict = lines_clean mode input [] 0 0 0 input strict refl
+
+same_lines : (mode : ℕ) (input : List ℕ) → mode < 3 → transcript mode input ≡ lines mode input
+same_lines mode input below = grind
+
+pub lines_no_digits : (mode : ℕ) (input : List ℕ) → 0 < mode → NoDigits (lines mode input)
+lines_no_digits mode input strict = clean_items _ (lines_count mode input strict)
+
+pub no_digits : (mode : ℕ) (input : List ℕ) → 0 < mode → mode < 3 → NoDigits (transcript mode input)
+no_digits mode input strict below =
+    subst NoDigits (sym (same_lines mode input below)) (clean_items _ (lines_count mode input strict))
+
+-- A list without a digit has no number span with 7 digits, so the core rule's theorem 1 holds for it.
+
+drop_clean : (xs : List ℕ) (start : ℕ) → count_digits xs ≡ 0 → count_digits (drop start xs) ≡ 0
+drop_clean [] _ _ = grind
+drop_clean (x ∷ xs) zero clean = clean
+drop_clean (x ∷ xs) (suc start) clean =
+    let rest : count_digits xs ≡ 0 = grind in
+    drop_clean xs start rest
+
+take_clean : (xs : List ℕ) (count : ℕ) → count_digits xs ≡ 0 → count_digits (take count xs) ≡ 0
+take_clean [] _ _ = grind
+take_clean (x ∷ xs) zero clean = refl
+take_clean (x ∷ xs) (suc count) clean =
+    let rest : count_digits xs ≡ 0 = grind in
+    grind (take_clean xs count rest)
+
+clean_no_leak : (xs : List ℕ) → count_digits xs ≡ 0 → NoLeak xs
+clean_no_leak xs clean start count _ =
+    omega only (take_clean (drop start xs) count (drop_clean xs start clean))
+
+pub lines_no_leak : (mode : ℕ) (input : List ℕ) → 0 < mode → NoLeak (lines mode input)
+lines_no_leak mode input strict = clean_no_leak _ (lines_count mode input strict)
+
+-- In every mode but 0, theorem 1 holds for all of the output: in mode 3 it is the core rule's own
+-- output, and in the others it has no digit.
+pub modes_no_leak : (mode : ℕ) (input : List ℕ) → 0 < mode → NoLeak (transcript mode input)
+modes_no_leak mode input strict = go (eqb mode 3) refl
+  where
+    go : (core : Bool) → eqb mode 3 ≡ core → NoLeak (transcript mode input)
+    go true is =
+        let same : transcript mode input ≡ scrub input = grind only is in
+        subst NoLeak (sym same) (no_leak input)
+    go false is =
+        let same : transcript mode input ≡ lines mode input = grind only is in
+        subst NoLeak (sym same) (lines_no_leak mode input strict)

@@ -1,0 +1,1068 @@
+-- What the scrubber does, and what SPEC.md's theorems say, as definitions.
+-- A byte is a number below 256, and a byte string is a list of them.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+pub from Rattle.std.specs.System.Io use Own, Transfers, all_calls
+from Rattle.std.specs.System.Io use Exchange, is_transfer
+from RattleLanguage.Options use all
+from text.TextBytes use bytes
+from Rattle.phi_scrub_transcript.types use EVERYDAY, Piece, Word
+
+-- A digit is a byte `0` to `9`.
+abbrev pub is_digit : ℕ → Bool
+is_digit b = leb 48 b && leb b 57
+
+-- A separator is a space, `-`, `.`, `/`, `(` or `)`.
+abbrev pub is_sep : ℕ → Bool
+is_sep b = eqb b 32 || eqb b 45 || eqb b 46 || eqb b 47 || eqb b 40 || eqb b 41
+
+-- What a number span is made of.
+abbrev pub is_num : ℕ → Bool
+is_num b = is_digit b || is_sep b
+
+-- 1 for a digit, and 0 for any other byte.
+abbrev pub digit : ℕ → ℕ
+digit b = cond (is_digit b) 1 0
+
+-- How many bytes the run of digits and separators at the front has.
+abbrev pub run_len : List ℕ → ℕ
+run_len [] = 0
+run_len (x ∷ rest) = cond (is_num x) (suc (run_len rest)) 0
+
+-- How many digits that run holds.
+abbrev pub run : List ℕ → ℕ
+run [] = 0
+run (x ∷ rest) = cond (is_num x) (digit x + run rest) 0
+
+-- Each digit becomes `#` (35), if `masking`.
+abbrev pub mask_all : Bool → List ℕ → List ℕ
+mask_all _ [] = []
+mask_all masking (x ∷ rest) = cond (masking && is_digit x) 35 x ∷ mask_all masking rest
+
+-- `before` is how many digits the current span has to the left of this list.
+-- A digit becomes `#` if its whole span, left and right of it, holds 7 or more.
+abbrev pub scrub_from : ℕ → List ℕ → List ℕ
+scrub_from _ [] = []
+scrub_from before (x ∷ rest) =
+    cond (is_digit x && leb 7 (before + run (x ∷ rest))) 35 x
+    ∷ scrub_from (cond (is_num x) (before + digit x) 0) rest
+
+abbrev pub scrub : List ℕ → List ℕ
+scrub input = scrub_from 0 input
+
+-- The words of SPEC.md's theorems.
+
+abbrev pub count_digits : List ℕ → ℕ
+count_digits [] = 0
+count_digits (x ∷ rest) = digit x + count_digits rest
+
+abbrev pub all_num : List ℕ → Bool
+all_num [] = true
+all_num (x ∷ rest) = is_num x && all_num rest
+
+-- Theorem 2. Each byte is as it was, or it was a digit and is now `#`.
+abbrev pub OnlyDigitsChange : (input output : List ℕ) → Type 0
+OnlyDigitsChange input output =
+    (i x : ℕ) → get_elem? input i ≡ Some x
+    → (get_elem? output i ≡ Some x) ⊎ ((is_digit x ≡ true) × (get_elem? output i ≡ Some 35))
+
+-- Theorem 1. Any `count` bytes from index `start` that are all digits or separators hold fewer
+-- than 7 digits. A number span is such a stretch, so each has fewer than 7.
+abbrev pub NoLeak : (output : List ℕ) → Type 0
+NoLeak output =
+    (start count : ℕ) → all_num (take count (drop start output)) ≡ true
+    → count_digits (take count (drop start output)) < 7
+
+-- Theorem 4. Scrubbing again changes nothing.
+abbrev pub Idempotent : (output : List ℕ) → Type 0
+Idempotent output = scrub output ≡ output
+
+-- The list is empty, or its first byte is no digit or separator.
+abbrev pub starts_other : List ℕ → Bool
+starts_other [] = true
+starts_other (x ∷ _) = not (is_num x)
+
+-- Nothing, or bytes whose last is no digit or separator.
+abbrev pub EndsOther : List ℕ → Type 0
+EndsOther before =
+    (before ≡ []) ⊎ ((earlier : List ℕ) × (last : ℕ) × (before ≡ earlier ++ [ last ]) × (is_num last ≡ false))
+
+-- Theorem 6. Take any whole number span of the input: its bytes are all digits or separators,
+-- and no such byte touches it on either side. If it holds fewer than 7 digits, the output has
+-- the same bytes there.
+abbrev pub NoOverMasking : (input output : List ℕ) → Type 0
+NoOverMasking input output =
+    (before span after : List ℕ)
+    → input ≡ before ++ (span ++ after)
+    → EndsOther before
+    → all_num span ≡ true
+    → starts_other after ≡ true
+    → count_digits span < 7
+    → take (length span) (drop (length before) output) ≡ span
+
+-- ---- The spoken layer: words
+
+-- A digit or `#`.
+abbrev pub is_mark : ℕ → Bool
+is_mark b = is_digit b || eqb b 35
+
+-- What the punctuation around a word is trimmed down to: letters, digits, `#`, and any byte from 128 up.
+abbrev pub is_word_byte : ℕ → Bool
+is_word_byte b = is_digit b || (leb 65 b && leb b 90) || (leb 97 b && leb b 122) || leb 128 b || eqb b 35
+
+-- A space, tab, line feed, vertical tab, form feed or carriage return.
+abbrev pub is_space : ℕ → Bool
+is_space b = eqb b 32 || (leb 9 b && leb b 13)
+
+abbrev pub lower : ℕ → ℕ
+lower b = cond (leb 65 b && leb b 90) (b + 32) b
+
+-- Where the first and after the last word byte are: `(lead, end)`, both 0 with none.
+abbrev pub bare_from : ℕ → ℕ → ℕ → List ℕ → ℕ × ℕ
+bare_from _ lead end [] = (lead, end)
+bare_from i lead end (b ∷ rest) =
+    bare_from (i + 1) (cond (is_word_byte b && eqb end 0) i lead) (cond (is_word_byte b) (i + 1) end) rest
+
+abbrev pub bare_bounds : List ℕ → ℕ × ℕ
+bare_bounds w = bare_from 0 0 0 w
+
+-- The word without the punctuation around it.
+abbrev pub bare : List ℕ → List ℕ
+bare w = drop (bare_bounds w).0 (take (bare_bounds w).1 w)
+
+-- A word of letters as a number in base 32, a = 1 to z = 26, either case. Any other byte, or a
+-- thirteenth letter, gives 2 ^ 60, which stays.
+abbrev pub key_step : ℕ → ℕ → ℕ
+key_step key b =
+    cond (leb 97 (lower b) && leb (lower b) 122 && ltb key 36028797018963968) (key * 32 + (lower b - 96)) 1152921504606846976
+
+abbrev pub key_from : ℕ → List ℕ → ℕ
+key_from key [] = key
+key_from key (b ∷ rest) = key_from (key_step key b) rest
+
+-- The key of a word of at most 12 letters, and 0 for any other.
+abbrev pub word_key : List ℕ → ℕ
+word_key s = cond (ltb (key_from 0 s) 1152921504606846976) (key_from 0 s) 0
+
+abbrev pub add7 : ℕ → ℕ → ℕ
+add7 a b = cond (leb 7 a || leb 7 b) 7 (cond (leb 7 (a + b)) 7 (a + b))
+
+abbrev pub in_ones : ℕ → Bool
+in_ones k =
+    eqb k (key_from 0 (bytes "zero"))
+    || eqb k (key_from 0 (bytes "oh"))
+    || eqb k (key_from 0 (bytes "o"))
+    || eqb k (key_from 0 (bytes "naught"))
+    || eqb k (key_from 0 (bytes "nought"))
+    || eqb k (key_from 0 (bytes "one"))
+    || eqb k (key_from 0 (bytes "two"))
+    || eqb k (key_from 0 (bytes "three"))
+    || eqb k (key_from 0 (bytes "four"))
+    || eqb k (key_from 0 (bytes "five"))
+    || eqb k (key_from 0 (bytes "six"))
+    || eqb k (key_from 0 (bytes "seven"))
+    || eqb k (key_from 0 (bytes "eight"))
+    || eqb k (key_from 0 (bytes "nine"))
+    || eqb k (key_from 0 (bytes "double"))
+    || eqb k (key_from 0 (bytes "first"))
+    || eqb k (key_from 0 (bytes "second"))
+    || eqb k (key_from 0 (bytes "third"))
+    || eqb k (key_from 0 (bytes "fourth"))
+    || eqb k (key_from 0 (bytes "fifth"))
+    || eqb k (key_from 0 (bytes "sixth"))
+    || eqb k (key_from 0 (bytes "seventh"))
+    || eqb k (key_from 0 (bytes "eighth"))
+    || eqb k (key_from 0 (bytes "ninth"))
+
+abbrev pub in_tens : ℕ → Bool
+in_tens k =
+    eqb k (key_from 0 (bytes "ten"))
+    || eqb k (key_from 0 (bytes "eleven"))
+    || eqb k (key_from 0 (bytes "twelve"))
+    || eqb k (key_from 0 (bytes "thirteen"))
+    || eqb k (key_from 0 (bytes "fourteen"))
+    || eqb k (key_from 0 (bytes "fifteen"))
+    || eqb k (key_from 0 (bytes "sixteen"))
+    || eqb k (key_from 0 (bytes "seventeen"))
+    || eqb k (key_from 0 (bytes "eighteen"))
+    || eqb k (key_from 0 (bytes "nineteen"))
+    || eqb k (key_from 0 (bytes "twenty"))
+    || eqb k (key_from 0 (bytes "thirty"))
+    || eqb k (key_from 0 (bytes "forty"))
+    || eqb k (key_from 0 (bytes "fifty"))
+    || eqb k (key_from 0 (bytes "sixty"))
+    || eqb k (key_from 0 (bytes "seventy"))
+    || eqb k (key_from 0 (bytes "eighty"))
+    || eqb k (key_from 0 (bytes "ninety"))
+    || eqb k (key_from 0 (bytes "triple"))
+    || eqb k (key_from 0 (bytes "tenth"))
+    || eqb k (key_from 0 (bytes "eleventh"))
+    || eqb k (key_from 0 (bytes "twelfth"))
+    || eqb k (key_from 0 (bytes "thirteenth"))
+    || eqb k (key_from 0 (bytes "fourteenth"))
+    || eqb k (key_from 0 (bytes "fifteenth"))
+    || eqb k (key_from 0 (bytes "sixteenth"))
+    || eqb k (key_from 0 (bytes "seventeenth"))
+    || eqb k (key_from 0 (bytes "eighteenth"))
+    || eqb k (key_from 0 (bytes "nineteenth"))
+    || eqb k (key_from 0 (bytes "twentieth"))
+    || eqb k (key_from 0 (bytes "thirtieth"))
+
+abbrev pub in_joiners : ℕ → Bool
+in_joiners k =
+    eqb k (key_from 0 (bytes "um"))
+    || eqb k (key_from 0 (bytes "uh"))
+    || eqb k (key_from 0 (bytes "er"))
+    || eqb k (key_from 0 (bytes "hundred"))
+    || eqb k (key_from 0 (bytes "thousand"))
+
+abbrev pub in_slashes : ℕ → Bool
+in_slashes k =
+    eqb k (key_from 0 (bytes "slash"))
+    || eqb k (key_from 0 (bytes "dash"))
+    || eqb k (key_from 0 (bytes "hyphen"))
+
+abbrev pub in_months : ℕ → Bool
+in_months k =
+    eqb k (key_from 0 (bytes "january"))
+    || eqb k (key_from 0 (bytes "february"))
+    || eqb k (key_from 0 (bytes "july"))
+    || eqb k (key_from 0 (bytes "september"))
+    || eqb k (key_from 0 (bytes "october"))
+    || eqb k (key_from 0 (bytes "november"))
+    || eqb k (key_from 0 (bytes "december"))
+    || eqb k (key_from 0 (bytes "feb"))
+    || eqb k (key_from 0 (bytes "apr"))
+    || eqb k (key_from 0 (bytes "jun"))
+    || eqb k (key_from 0 (bytes "jul"))
+    || eqb k (key_from 0 (bytes "aug"))
+    || eqb k (key_from 0 (bytes "sep"))
+    || eqb k (key_from 0 (bytes "sept"))
+    || eqb k (key_from 0 (bytes "oct"))
+    || eqb k (key_from 0 (bytes "nov"))
+    || eqb k (key_from 0 (bytes "dec"))
+
+abbrev pub in_loose : ℕ → Bool
+in_loose k =
+    eqb k (key_from 0 (bytes "may"))
+    || eqb k (key_from 0 (bytes "march"))
+    || eqb k (key_from 0 (bytes "mar"))
+    || eqb k (key_from 0 (bytes "april"))
+    || eqb k (key_from 0 (bytes "june"))
+    || eqb k (key_from 0 (bytes "august"))
+    || eqb k (key_from 0 (bytes "jan"))
+
+abbrev pub in_tlds : ℕ → Bool
+in_tlds k =
+    eqb k (key_from 0 (bytes "com"))
+    || eqb k (key_from 0 (bytes "net"))
+    || eqb k (key_from 0 (bytes "org"))
+    || eqb k (key_from 0 (bytes "edu"))
+    || eqb k (key_from 0 (bytes "gov"))
+    || eqb k (key_from 0 (bytes "io"))
+    || eqb k (key_from 0 (bytes "co"))
+    || eqb k (key_from 0 (bytes "us"))
+    || eqb k (key_from 0 (bytes "uk"))
+    || eqb k (key_from 0 (bytes "ca"))
+    || eqb k (key_from 0 (bytes "info"))
+    || eqb k (key_from 0 (bytes "biz"))
+    || eqb k (key_from 0 (bytes "me"))
+    || eqb k (key_from 0 (bytes "ai"))
+    || eqb k (key_from 0 (bytes "health"))
+
+abbrev pub in_namejoin : ℕ → Bool
+in_namejoin k =
+    eqb k (key_from 0 (bytes "dot"))
+    || eqb k (key_from 0 (bytes "underscore"))
+    || eqb k (key_from 0 (bytes "dash"))
+    || eqb k (key_from 0 (bytes "hyphen"))
+
+abbrev pub in_notnames : ℕ → Bool
+in_notnames k =
+    eqb k (key_from 0 (bytes "us"))
+    || eqb k (key_from 0 (bytes "me"))
+    || eqb k (key_from 0 (bytes "you"))
+    || eqb k (key_from 0 (bytes "them"))
+    || eqb k (key_from 0 (bytes "it"))
+    || eqb k (key_from 0 (bytes "him"))
+    || eqb k (key_from 0 (bytes "her"))
+    || eqb k (key_from 0 (bytes "look"))
+    || eqb k (key_from 0 (bytes "there"))
+    || eqb k (key_from 0 (bytes "here"))
+    || eqb k (key_from 0 (bytes "be"))
+    || eqb k (key_from 0 (bytes "is"))
+    || eqb k (key_from 0 (bytes "are"))
+    || eqb k (key_from 0 (bytes "was"))
+    || eqb k (key_from 0 (bytes "were"))
+    || eqb k (key_from 0 (bytes "up"))
+    || eqb k (key_from 0 (bytes "out"))
+    || eqb k (key_from 0 (bytes "find"))
+    || eqb k (key_from 0 (bytes "visit"))
+    || eqb k (key_from 0 (bytes "online"))
+    || eqb k (key_from 0 (bytes "website"))
+    || eqb k (key_from 0 (bytes "site"))
+    || eqb k (key_from 0 (bytes "located"))
+    || eqb k (key_from 0 (bytes "available"))
+    || eqb k (key_from 0 (bytes "go"))
+    || eqb k (key_from 0 (bytes "going"))
+    || eqb k (key_from 0 (bytes "check"))
+    || eqb k (key_from 0 (bytes "works"))
+    || eqb k (key_from 0 (bytes "work"))
+
+abbrev pub in_notdomains : ℕ → Bool
+in_notdomains k =
+    eqb k (key_from 0 (bytes "the"))
+    || eqb k (key_from 0 (bytes "a"))
+    || eqb k (key_from 0 (bytes "an"))
+    || eqb k (key_from 0 (bytes "that"))
+    || eqb k (key_from 0 (bytes "this"))
+    || eqb k (key_from 0 (bytes "my"))
+    || eqb k (key_from 0 (bytes "your"))
+    || eqb k (key_from 0 (bytes "our"))
+    || eqb k (key_from 0 (bytes "their"))
+    || eqb k (key_from 0 (bytes "some"))
+    || eqb k (key_from 0 (bytes "any"))
+
+-- ---- The spoken layer: what one word is
+
+-- "555", "555,010,0199", "(555)010": whether it is only digits, `#`, number punctuation and
+-- en or em dashes (226 128 147, 226 128 148), and how many digits and `#` it has, at most 7.
+abbrev pub set_from : Bool → ℕ → ℕ → List ℕ → Bool × ℕ
+set_from ok count st [] = (ok && eqb st 0, count)
+set_from ok count st (b ∷ rest) =
+    cond (eqb st 1) (set_from (ok && eqb b 128) count (cond (eqb b 128) 2 0) rest)
+    (cond (eqb st 2) (set_from (ok && (eqb b 147 || eqb b 148)) count 0 rest)
+    (cond (is_mark b) (set_from ok (cond (ltb count 7) (count + 1) count) st rest)
+    (cond (eqb b 32 || eqb b 45 || eqb b 46 || eqb b 47 || eqb b 40 || eqb b 41 || eqb b 44 || eqb b 95 || eqb b 58)
+      (set_from ok count st rest)
+    (cond (eqb b 226) (set_from ok count 1 rest)
+    (set_from false count st rest)))))
+
+abbrev pub set_scan : List ℕ → Bool × ℕ
+set_scan s = set_from true 0 0 s
+
+-- "5th", "22nd": digits, then exactly st, nd, rd or th in either case. Gives the digits, at most 7.
+abbrev pub ordinal_from : Bool → ℕ → ℕ → ℕ → ℕ → List ℕ → Bool × ℕ
+ordinal_from _ digits n x y [] =
+    (eqb n 2 && ((eqb x 115 && eqb y 116) || (eqb x 110 && eqb y 100) || (eqb x 114 && eqb y 100) || (eqb x 116 && eqb y 104)),
+      digits)
+ordinal_from leading digits n x y (b ∷ rest) =
+    cond (leading && is_digit b)
+      (ordinal_from leading (cond (ltb digits 7) (digits + 1) digits) n x y rest)
+      (ordinal_from false digits (cond (ltb n 3) (n + 1) n) (cond (eqb n 0) (lower b) x)
+        (cond (eqb n 0) y (cond (eqb n 1) (lower b) y)) rest)
+
+abbrev pub ordinal_scan : List ℕ → Bool × ℕ
+ordinal_scan s = ordinal_from true 0 0 0 0 s
+
+-- What one part between dashes stands for: its length if it is all digits and `#`, 1 for a word
+-- like "five", 2 for a word like "twenty". `false` if it is none of these.
+abbrev pub part_weight : ℕ → Bool → ℕ → Bool × ℕ
+part_weight plen alld key =
+    cond (ltb 0 plen && alld) (true, plen)
+    (cond (ltb key 1152921504606846976 && in_ones key) (true, 1)
+    (cond (ltb key 1152921504606846976 && in_tens key) (true, 2) (false, 0)))
+
+-- "twenty-one", "555-oh-one-two": the sum over the parts, at most 7, or 0 if a part is no number.
+abbrev pub parts_from : ℕ → Bool → ℕ → Bool → ℕ → List ℕ → ℕ
+parts_from total good plen alld key [] =
+    cond (good && (part_weight plen alld key).0) (add7 total (part_weight plen alld key).1) 0
+parts_from total good plen alld key (b ∷ rest) =
+    cond (eqb b 45)
+      (parts_from (add7 total (part_weight plen alld key).1) (good && (part_weight plen alld key).0) 0 true 0 rest)
+      (parts_from total good (cond (ltb plen 7) (plen + 1) plen) (alld && is_mark b) (key_step key b) rest)
+
+abbrev pub parts_weight : List ℕ → ℕ
+parts_weight s = parts_from 0 true 0 true 0 s
+
+-- How many digits a bare word stands for, at most 7. Zero means that it is no number.
+abbrev pub number_weight : List ℕ → ℕ
+number_weight s =
+    cond (is_mark (get_or s 0 0))
+      (cond (set_scan s).0 (set_scan s).1 (cond (ordinal_scan s).0 (ordinal_scan s).1 (parts_weight s)))
+      (parts_weight s)
+
+abbrev pub has_from : Bool → ℕ → List ℕ → Bool
+has_from found _ [] = found
+has_from found x (b ∷ rest) = has_from (found || eqb b x) x rest
+
+abbrev pub has_byte : List ℕ → ℕ → Bool
+has_byte s x = has_from false x s
+
+abbrev pub mark_from : Bool → List ℕ → Bool
+mark_from found [] = found
+mark_from found (b ∷ rest) = mark_from (found || is_mark b) rest
+
+-- Whether the word has a digit or a `#`.
+abbrev pub has_mark : List ℕ → Bool
+has_mark s = mark_from false s
+
+-- "1/2/90", "01-02-1990": three parts of 1 or 2, 1 or 2, and 2 to 4 digits, split at `sep`.
+abbrev pub date_from : ℕ → Bool → ℕ → ℕ → List ℕ → Bool
+date_from _ ok n plen [] = ok && eqb n 2 && leb 2 plen && leb plen 4
+date_from sep ok n plen (b ∷ rest) =
+    cond (eqb b sep)
+      (date_from sep (ok && not (leb 2 n || ltb plen 1 || ltb 2 plen)) (cond (ltb n 2) (n + 1) n) 0 rest)
+    (cond (is_digit b) (date_from sep ok n (cond (ltb plen 5) (plen + 1) plen) rest)
+    (date_from sep false n plen rest))
+
+-- The parts are split at `/` if the word has one, and else at `-`.
+abbrev pub is_date : List ℕ → Bool
+is_date s = date_from (cond (has_byte s 47) 47 45) true 0 0 s
+
+-- "pat@example": the first `@` is neither the first byte nor the last.
+abbrev pub mail_from : Bool → Bool → Bool → Bool → List ℕ → Bool
+mail_from _ _ good after [] = good && after
+mail_from first seen good after (b ∷ rest) =
+    cond seen (mail_from false seen good true rest)
+    (cond (eqb b 64) (mail_from false true (not first) after rest)
+    (mail_from false seen good after rest))
+
+abbrev pub typed_email : List ℕ → Bool
+typed_email w = mail_from true false false false w
+
+-- "example.com": the last dot isn't first, and what follows it is an ending like "com".
+abbrev pub domain_from : Bool → Bool → ℕ → List ℕ → Bool
+domain_from _ good key [] = good && ltb key 1152921504606846976 && in_tlds key
+domain_from first good key (b ∷ rest) =
+    cond (eqb b 46) (domain_from false (not first) 0 rest) (domain_from false good (key_step key b) rest)
+
+abbrev pub typed_domain : List ℕ → Bool
+typed_domain s = domain_from true false 0 s
+
+-- A word of the line, `ws` to `we`, and what the later steps need of it. `kind` is 0 for a plain
+-- word, 1 for a date by its form, and 2 for an email.
+abbrev pub piece : ℕ → ℕ → ℕ → ℕ → ℕ → Bool → Bool → Bool → Piece
+piece ws we kind weight key empty digitish typed =
+    record { ws = ws; we = we; kind = kind; weight = weight; key = key; empty = empty; digitish = digitish; typed = typed }
+
+abbrev pub classify : List ℕ → ℕ → ℕ → Piece
+classify w ws we =
+    cond (typed_email w) (piece ws we 2 0 0 false false false)
+    (cond (is_date (bare w)) (piece ws we 1 0 0 false false false)
+    (piece ws we 0 (number_weight (bare w)) (word_key (bare w)) (eqb (bare_bounds w).0 (bare_bounds w).1)
+      (has_mark w) (typed_domain (bare w))))
+
+-- ---- The spoken layer: the words of a line
+
+abbrev pub blank : Piece
+blank = piece 0 0 2 0 0 false false false
+
+-- Each run of bytes that aren't spaces is a word. `ws` is where the current word began.
+abbrev pub words_from : List ℕ → List Piece → ℕ → ℕ → Bool → List ℕ → List Piece
+words_from core pieces i ws inside [] =
+    cond inside (pieces ++ [ classify (drop ws (take i core)) ws i ]) pieces
+words_from core pieces i ws inside (b ∷ rest) =
+    cond (is_space b)
+      (words_from core (cond inside (pieces ++ [ classify (drop ws (take i core)) ws i ]) pieces) (i + 1) ws false rest)
+      (words_from core pieces (i + 1) (cond inside ws i) true rest)
+
+abbrev pub split_words : List ℕ → List Piece
+split_words core = words_from core [] 0 0 false core
+
+-- ---- Spoken emails
+
+-- "dot com", "dot co dot uk": the index of the last ending in the pairs from `k` on, or `end` with none.
+abbrev pub chain_from : List Piece → ℕ → ℕ → Bool → List Piece → ℕ
+chain_from _ _ end _ [] = end
+chain_from ps k end skip (_ ∷ rest) =
+    cond skip (chain_from ps (k + 1) end false rest)
+    (cond (ltb (k + 1) (length ps) && eqb (get_or ps k blank).key (key_from 0 (bytes "dot"))
+        && in_tlds (get_or ps (k + 1) blank).key)
+      (chain_from ps (k + 1) (k + 1) true rest)
+      end)
+
+abbrev pub tld_chain : List Piece → ℕ → ℕ
+tld_chain ps from = chain_from ps from 0 false (drop from ps)
+
+-- The last piece of the email whose "at" is piece `i`, or 0 if piece `i` is no such "at". The piece
+-- before must be a plain word that can be a name. The piece after is the domain: a plain word with
+-- letters or digits that isn't "the" or the like, and then "dot com" pairs, or with ".com" typed.
+abbrev pub email_end : List Piece → ℕ → Piece → ℕ
+email_end ps i prev =
+    cond (not (ltb i (length ps) && ltb (i + 1) (length ps))) 0
+    (cond (not (eqb (get_or ps i blank).key (key_from 0 (bytes "at"))) || not (eqb prev.kind 0) || in_notnames prev.key) 0
+    (cond (not (eqb (get_or ps (i + 1) blank).kind 0) || (get_or ps (i + 1) blank).empty
+        || in_notdomains (get_or ps (i + 1) blank).key) 0
+    (cond (ltb 0 (tld_chain ps (i + 2))) (tld_chain ps (i + 2))
+    (cond (get_or ps (i + 1) blank).typed (i + 1) 0))))
+
+-- The pieces, with each spoken email as one email piece. `last` and `last2` are the last two pieces
+-- of `out`. `name` is where the name that ends at the last piece starts: that piece, and any
+-- "word dot" pairs before it. `before` is the same for the piece before the last.
+abbrev pub mails_from : List Piece → List Piece → ℕ → ℕ → Piece → Piece → ℕ → ℕ → List Piece → List Piece
+mails_from _ out _ _ _ _ _ _ [] = out
+mails_from ps out i skip last last2 name before (p ∷ rest) =
+    cond (ltb 0 skip) (mails_from ps out (i + 1) (skip - 1) last last2 name before rest)
+    (cond (ltb i (email_end ps i last))
+      (mails_from ps (take name out ++ [ blank ]) (i + 1) (email_end ps i last - i) blank blank name name rest)
+      (mails_from ps (out ++ [ p ]) (i + 1) skip p last
+        (cond (in_namejoin last.key && eqb last2.kind 0) before (length out)) name rest))
+
+abbrev pub spoken_emails : List Piece → List Piece
+spoken_emails ps = mails_from ps [] 0 0 blank blank 0 0 ps
+
+-- ---- Spoken numbers
+
+abbrev pub weight7 : Piece → ℕ
+weight7 p = cond (ltb 7 p.weight) 7 p.weight
+
+-- Punctuation by itself, or a word like "um", can sit inside a number.
+abbrev pub joins : Piece → Bool
+joins p = eqb p.kind 0 && (p.empty || in_joiners p.key)
+
+-- What follows the number word at piece `i`: whether the run goes on, whether it does so past one
+-- piece that is no number, and whether that piece is "slash", "dash" or "hyphen". One piece that is
+-- no number may sit between two that are, if it is a slash word, or "and" between two pieces
+-- without a digit, or joins.
+abbrev pub run_next : List Piece → ℕ → Bool → Bool × Bool × Bool
+run_next q i digitish =
+    cond (not (ltb i (length q) && ltb (i + 1) (length q))) (false, false, false)
+    (cond (ltb 0 (get_or q (i + 1) blank).weight) (true, false, false)
+    (cond (not (ltb (i + 2) (length q))) (false, false, false)
+    (cond (not (ltb 0 (get_or q (i + 2) blank).weight)) (false, false, false)
+    (cond (in_slashes (get_or q (i + 1) blank).key) (true, true, true)
+    (cond (eqb (get_or q (i + 1) blank).key (key_from 0 (bytes "and")) && not digitish
+        && not (get_or q (i + 2) blank).digitish) (true, true, false)
+    (cond (joins (get_or q (i + 1) blank)) (true, true, false) (false, false, false)))))))
+
+-- The run of number words that starts at piece `i`: where it ends, its digits (at most 7), whether a
+-- piece has a digit or `#`, and how many said slashes it has (at most 2).
+abbrev pub run_from : List Piece → ℕ → ℕ → Bool → ℕ → Bool → List Piece → ℕ × ℕ × Bool × ℕ
+run_from _ i total has_digit slashes _ [] = (i, total, has_digit, slashes)
+run_from q i total has_digit slashes skip (x ∷ rest) =
+    cond skip (run_from q (i + 1) total has_digit slashes false rest)
+    (cond (run_next q i x.digitish).0
+      (run_from q (i + 1) (add7 total (weight7 x)) (has_digit || x.digitish)
+        (cond ((run_next q i x.digitish).2 && ltb slashes 2) (slashes + 1) slashes) (run_next q i x.digitish).1 rest)
+      (i + 1, add7 total (weight7 x), has_digit || x.digitish, slashes))
+
+abbrev pub scan_run : List Piece → ℕ → ℕ × ℕ × Bool × ℕ
+scan_run q start = run_from q start 0 false 0 false (drop start q)
+
+abbrev pub month_at : List Piece → ℕ → Bool
+month_at q k = in_months (get_or q k blank).key
+
+abbrev pub loose_at : List Piece → ℕ → Bool
+loose_at q k = in_loose (get_or q k blank).key
+
+-- Whether the run `start` to `end` is hidden: it has 7 digits or more, or two said slashes, or it is
+-- a date. It is a date beside a month, or before "of" and a month. A month that is also a word
+-- ("may", "march") counts before the run only if the run has two digits or a typed one, and after
+-- it only with a typed one.
+abbrev pub decide : List Piece → ℕ → ℕ → ℕ → Bool → ℕ → Bool
+decide q start end total has_digit slashes =
+    leb 7 total
+    || ((ltb 0 start && leb start (length q) && month_at q (start - 1))
+      || (ltb end (length q) && month_at q end)
+      || (ltb end (length q) && ltb (end + 1) (length q) && eqb (get_or q end blank).key (key_from 0 (bytes "of"))
+        && month_at q (end + 1))
+      || (ltb end (length q) && ltb (end + 1) (length q) && eqb (get_or q end blank).key (key_from 0 (bytes "of"))
+        && loose_at q (end + 1))
+      || ((ltb 0 start && leb start (length q) && loose_at q (start - 1)) && (leb 2 total || has_digit))
+      || ((ltb end (length q) && loose_at q end) && has_digit))
+    || leb 2 slashes
+
+-- ---- Writing a line
+
+-- Whether the part up to the next dash has a digit or `#`.
+abbrev pub pm_from : List ℕ → Bool
+pm_from [] = false
+pm_from (b ∷ rest) = cond (eqb b 45) false (cond (is_mark b) true (pm_from rest))
+
+abbrev pub part_has_mark : List ℕ → ℕ → Bool
+part_has_mark body j = pm_from (drop j body)
+
+-- A bare word, masked. A part between dashes with a digit or `#` has each digit as `#` (35), and any
+-- other part becomes one `#`. `fresh` is true at the start of a part.
+abbrev pub hide_from : List ℕ → List ℕ → ℕ → Bool → Bool → List ℕ → List ℕ
+hide_from _ out _ fresh _ [] = cond fresh (out ++ [ 35 ]) out
+hide_from body out j fresh masking (b ∷ rest) =
+    cond (eqb b 45)
+      (hide_from body (cond (fresh && not (part_has_mark body j)) (out ++ [ 35 ]) out ++ [ 45 ]) (j + 1) true
+        (cond fresh (part_has_mark body j) masking) rest)
+      (hide_from body
+        (cond (cond fresh (part_has_mark body j) masking)
+          (cond (fresh && not (part_has_mark body j)) (out ++ [ 35 ]) out ++ [ cond (is_digit b) 35 b ])
+          (cond (fresh && not (part_has_mark body j)) (out ++ [ 35 ]) out))
+        (j + 1) false (cond fresh (part_has_mark body j) masking) rest)
+
+-- A word, masked: the punctuation before it, the bare word masked, the punctuation after it.
+abbrev pub hide_word : List ℕ → List ℕ → List ℕ
+hide_word out w =
+    hide_from (bare w) (out ++ drop 0 (take (bare_bounds w).0 w)) 0 true false (bare w)
+    ++ drop (bare_bounds w).1 (take (length w) w)
+
+-- An email piece is written as "[email]". A date is masked, and so is a word if `hidden`.
+abbrev pub write_piece : List ℕ → List ℕ → Piece → Bool → List ℕ
+write_piece out core p hidden =
+    cond (eqb p.kind 2) (out ++ bytes "[email]")
+    (cond (leb p.ws p.we && leb p.we (length core))
+      (cond (eqb p.kind 1 || hidden) (hide_word out (drop p.ws (take p.we core))) (out ++ drop p.ws (take p.we core)))
+      out)
+
+-- The pieces with one space between them. At the first piece of a run of number words, the whole run
+-- is looked at, and `hiding` says until `run_end` whether its number words are masked.
+abbrev pub pieces_from : List ℕ → List Piece → List ℕ → ℕ → ℕ → Bool → List Piece → List ℕ
+pieces_from _ _ out _ _ _ [] = out
+pieces_from core q out i run_end hiding (p ∷ rest) =
+    pieces_from core q
+      (write_piece (cond (ltb 0 i) (out ++ [ 32 ]) out) core p
+        (ltb i (cond (leb run_end i && ltb 0 p.weight) (scan_run q i).0 run_end)
+          && cond (leb run_end i && ltb 0 p.weight)
+            (decide q i (scan_run q i).0 (scan_run q i).1 (scan_run q i).2 (scan_run q i).3) hiding
+          && ltb 0 p.weight))
+      (i + 1)
+      (cond (leb run_end i && ltb 0 p.weight) (scan_run q i).0 run_end)
+      (cond (leb run_end i && ltb 0 p.weight)
+        (decide q i (scan_run q i).0 (scan_run q i).1 (scan_run q i).2 (scan_run q i).3) hiding)
+      rest
+
+-- One line without its ending: the core rule, then the words, the spoken emails and the spoken
+-- numbers, and then the core rule once more over the words joined with single spaces.
+abbrev pub spoken_line : List ℕ → List ℕ
+spoken_line text =
+    scrub (pieces_from (scrub text) (spoken_emails (split_words (scrub text))) [] 0 0 false
+      (spoken_emails (split_words (scrub text))))
+
+-- ---- Strict mode: every number that is left goes too
+
+
+abbrev pub in_sizes : ℕ → Bool
+in_sizes k =
+    eqb k (key_from 0 (bytes "hundred"))
+    || eqb k (key_from 0 (bytes "thousand"))
+    || eqb k (key_from 0 (bytes "million"))
+    || eqb k (key_from 0 (bytes "billion"))
+
+abbrev pub in_sometimes : ℕ → Bool
+in_sometimes k =
+    eqb k (key_from 0 (bytes "one"))
+    || eqb k (key_from 0 (bytes "o"))
+    || eqb k (key_from 0 (bytes "oh"))
+    || eqb k (key_from 0 (bytes "double"))
+    || eqb k (key_from 0 (bytes "triple"))
+    || eqb k (key_from 0 (bytes "first"))
+    || eqb k (key_from 0 (bytes "second"))
+
+-- The words said for a single digit.
+abbrev pub in_digit_words : ℕ → Bool
+in_digit_words k =
+    eqb k (key_from 0 (bytes "one"))
+    || eqb k (key_from 0 (bytes "o"))
+    || eqb k (key_from 0 (bytes "oh"))
+    || eqb k (key_from 0 (bytes "double"))
+    || eqb k (key_from 0 (bytes "triple"))
+
+-- A number word that is always a number: not one of the sometimes-numbers.
+abbrev pub firm_key : ℕ → Bool
+firm_key k = (in_ones k || in_tens k || in_sizes k) && not (in_sometimes k)
+
+abbrev pub month_key : ℕ → Bool
+month_key k = in_months k || in_loose k
+
+-- How many bytes of `'s` (39 115) or `’s` (226 128 153 115) a part ends with: 2, 4 or 0.
+abbrev pub poss_len : List ℕ → ℕ
+poss_len part =
+    cond (leb 2 (length part) && eqb (get_or part (length part - 2) 0) 39 && eqb (get_or part (length part - 1) 0) 115) 2
+    (cond (leb 4 (length part) && eqb (get_or part (length part - 4) 0) 226 && eqb (get_or part (length part - 3) 0) 128
+        && eqb (get_or part (length part - 2) 0) 153 && eqb (get_or part (length part - 1) 0) 115) 4 0)
+
+-- Where a part ends: at the next dash (45), or at the end. `k` is the index of the first byte.
+abbrev pub end_from : ℕ → List ℕ → ℕ
+end_from k [] = k
+end_from k (b ∷ rest) = cond (eqb b 45) k (end_from (k + 1) rest)
+
+abbrev pub part_end : List ℕ → ℕ → ℕ
+part_end body j = end_from j (drop j body)
+
+-- 1 if the part is a firm number word, 2 if it is one with `'s` after it, and 0 if it is neither.
+abbrev pub firm_part : List ℕ → ℕ
+firm_part part =
+    cond (leb (poss_len part) (length part)
+        && firm_key (word_key (drop 0 (take (length part - poss_len part) part))))
+      (cond (ltb 0 (poss_len part)) 2 1) 0
+
+-- The same for the part of `body` that starts at `j`.
+abbrev pub firm_at : List ℕ → ℕ → ℕ
+firm_at body j =
+    cond (leb j (part_end body j) && leb (part_end body j) (length body))
+      (firm_part (drop j (take (part_end body j) body))) 0
+
+-- Whether a part between dashes is a firm number word. `fresh` is true at the start of a part.
+abbrev pub firm_from : List ℕ → ℕ → Bool → Bool → List ℕ → Bool
+firm_from _ _ _ found [] = found
+firm_from body j fresh found (b ∷ rest) =
+    firm_from body (j + 1) (eqb b 45) (found || (fresh && ltb 0 (firm_at body j))) rest
+
+abbrev pub firm_parts : List ℕ → Bool
+firm_parts body = firm_from body 0 true false body
+
+-- What a part starts with: `#` (35) for a firm number word, `#'s` for one with `'s`, else nothing.
+abbrev pub part_lead : List ℕ → ℕ → List ℕ
+part_lead out f = cond (eqb f 2) (((out ++ [ 35 ]) ++ [ 39 ]) ++ [ 115 ]) (cond (ltb 0 f) (out ++ [ 35 ]) out)
+
+-- A bare word with each firm number part as `#` or `#'s`. Any other part stays. `skip` is true
+-- inside a firm part, whose bytes are left out.
+abbrev pub parts_hidden : List ℕ → List ℕ → ℕ → Bool → Bool → List ℕ → List ℕ
+parts_hidden _ out _ _ _ [] = out
+parts_hidden body out j fresh skip (b ∷ rest) =
+    cond (eqb b 45)
+      (parts_hidden body (cond fresh (part_lead out (firm_at body j)) out ++ [ 45 ]) (j + 1) true
+        (cond fresh (ltb 0 (firm_at body j)) skip) rest)
+      (parts_hidden body
+        (cond (cond fresh (ltb 0 (firm_at body j)) skip)
+          (cond fresh (part_lead out (firm_at body j)) out)
+          (cond fresh (part_lead out (firm_at body j)) out ++ [ b ]))
+        (j + 1) false (cond fresh (ltb 0 (firm_at body j)) skip) rest)
+
+-- A word with its firm number parts masked: "forty-five-year-old" becomes "#-#-year-old".
+abbrev pub hide_parts : List ℕ → List ℕ → List ℕ
+hide_parts out w =
+    parts_hidden (bare w) (out ++ drop 0 (take (bare_bounds w).0 w)) 0 true false (bare w)
+    ++ drop (bare_bounds w).1 (take (length w) w)
+
+abbrev pub digit_from : Bool → List ℕ → Bool
+digit_from found [] = found
+digit_from found (b ∷ rest) = digit_from (found || is_digit b) rest
+
+abbrev pub has_digit : List ℕ → Bool
+has_digit s = digit_from false s
+
+-- 0 for no number, 1 for a word that is only sometimes one ("one", "oh", "second"), 2 for a size
+-- ("hundred"), and 3 for a number: a word with a digit or `#`, one that stands for digits, or one
+-- with a firm number word between its dashes.
+abbrev pub class_of : List ℕ → ℕ
+class_of w =
+    cond (has_mark w) 3
+    (cond (in_sizes (word_key (bare w))) 2
+    (cond (in_sometimes (word_key (bare w))) 1
+    (cond (ltb 0 (number_weight (bare w)) || firm_parts (bare w)) 3 0)))
+
+abbrev pub word : ℕ → ℕ → ℕ → ℕ → Word
+word ws we class key = record { ws = ws; we = we; class = class; key = key }
+
+abbrev pub no_word : Word
+no_word = word 0 0 0 0
+
+-- The word of `line` from `ws` to `we`, with its class and the key of its bare form.
+abbrev pub word_at : List ℕ → ℕ → ℕ → Word
+word_at line ws we = word ws we (class_of (drop ws (take we line))) (word_key (bare (drop ws (take we line))))
+
+-- The words between single spaces (32).
+abbrev pub strict_words_from : List ℕ → List Word → ℕ → ℕ → List ℕ → List Word
+strict_words_from line words i ws [] = words ++ [ word_at line ws i ]
+strict_words_from line words i ws (b ∷ rest) =
+    cond (eqb b 32)
+      (strict_words_from line (words ++ [ word_at line ws i ]) (i + 1) (i + 1) rest)
+      (strict_words_from line words (i + 1) ws rest)
+
+abbrev pub strict_words : List ℕ → List Word
+strict_words line = strict_words_from line [] 0 0 line
+
+-- The run of words from `i` on whose class isn't 0: where it ends, and whether what is in it makes
+-- all of it a number. That is a number for sure (class 3), or a sometimes-number (1) and a size (2),
+-- or two words for a single digit. `digits` counts those, up to 2.
+abbrev pub class_run_from : ℕ → Bool → Bool → Bool → ℕ → List Word → ℕ × Bool
+class_run_from i sure maybe size digits [] = (i, sure || (maybe && size) || leb 2 digits)
+class_run_from i sure maybe size digits (w ∷ rest) =
+    cond (eqb w.class 0) (i, sure || (maybe && size) || leb 2 digits)
+    (cond (eqb w.class 1)
+      (class_run_from (i + 1) sure true size (cond (in_digit_words w.key && ltb digits 2) (digits + 1) digits) rest)
+    (cond (eqb w.class 2)
+      (class_run_from (i + 1) sure maybe true (cond (in_digit_words w.key && ltb digits 2) (digits + 1) digits) rest)
+      (class_run_from (i + 1) true maybe size (cond (in_digit_words w.key && ltb digits 2) (digits + 1) digits) rest)))
+
+abbrev pub class_run : List Word → ℕ → ℕ × Bool
+class_run words start = class_run_from start false false false 0 (drop start words)
+
+-- Whether the run `start` to `end` is beside a month, or before "of" and a month.
+abbrev pub dated : List Word → ℕ → ℕ → Bool
+dated words start end =
+    (ltb 0 start && leb start (length words) && month_key (get_or words (start - 1) no_word).key)
+    || (ltb end (length words) && month_key (get_or words end no_word).key)
+    || (ltb end (length words) && ltb (end + 1) (length words)
+      && eqb (get_or words end no_word).key (key_from 0 (bytes "of"))
+      && month_key (get_or words (end + 1) no_word).key)
+
+-- A word with a digit has each digit as `#`. A number word without a digit or `#` is masked if it
+-- is a number for sure (class 3), or if `all`: all of it, or just its firm number parts if the
+-- whole is no number. Any other word stays.
+abbrev pub strict_word : List ℕ → List ℕ → Word → Bool → List ℕ
+strict_word out line w all =
+    cond (leb w.ws w.we && leb w.we (length line))
+      (cond (eqb w.class 0) (out ++ drop w.ws (take w.we line))
+      (cond (has_digit (drop w.ws (take w.we line))) (out ++ mask_all true (drop w.ws (take w.we line)))
+      (cond (has_byte (drop w.ws (take w.we line)) 35 || not (all || eqb w.class 3)) (out ++ drop w.ws (take w.we line))
+      (cond (eqb (number_weight (bare (drop w.ws (take w.we line)))) 0)
+        (hide_parts out (drop w.ws (take w.we line)))
+        (hide_word out (drop w.ws (take w.we line)))))))
+      out
+
+-- The words with one space between them. A run of number-like words is all masked if what is in it
+-- says so (`class_run`), or if it is beside a month (`dated`).
+abbrev pub strict_from : List ℕ → List Word → List ℕ → ℕ → ℕ → Bool → List Word → List ℕ
+strict_from _ _ out _ _ _ [] = out
+strict_from line words out i run_end all (w ∷ rest) =
+    strict_from line words
+      (strict_word (cond (ltb 0 i) (out ++ [ 32 ]) out) line w
+        (ltb i (cond (leb run_end i && ltb 0 w.class) (class_run words i).0 run_end)
+          && cond (leb run_end i && ltb 0 w.class)
+            ((class_run words i).1 || dated words i (class_run words i).0) all))
+      (i + 1)
+      (cond (leb run_end i && ltb 0 w.class) (class_run words i).0 run_end)
+      (cond (leb run_end i && ltb 0 w.class)
+        ((class_run words i).1 || dated words i (class_run words i).0) all)
+      rest
+
+abbrev pub strict_line : List ℕ → List ℕ → List ℕ
+strict_line out line = strict_from line (strict_words line) out 0 0 false (strict_words line)
+
+-- ---- Training mode: every word that is not everyday English goes too
+
+
+-- Whether `key` is found in the table of everyday words between `lo` and `hi`, halving at most
+-- `fuel` times. The table is the constant `EVERYDAY` of src/main.rt.
+unfoldable pub search : ℕ → ℕ → ℕ → ℕ → Bool
+search _ zero _ _ = false
+search key (suc fuel) lo hi =
+    cond (ltb lo hi)
+      (cond (eqb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) true
+      (cond (ltb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) (search key fuel (lo + (hi - lo) / 2 + 1) hi)
+      (search key fuel lo (lo + (hi - lo) / 2))))
+      false
+
+-- Whether `key` is found in the whole table.
+abbrev pub listed : ℕ → Bool
+listed key = search key 64 0 8383
+
+-- The key is in the table: some entry of it is `key`.
+abbrev pub Listed : ℕ → Type 0
+Listed key = (i : ℕ) × (i < 8383) × (get_or EVERYDAY i 0 ≡ key)
+
+-- Each entry of the table is found: if some entry is `key`, the answer is yes.
+abbrev pub FindsAll : ℕ → Bool → Type 0
+FindsAll key result = (i : ℕ) → i < 8383 → get_or EVERYDAY i 0 ≡ key → result ≡ true
+
+-- A word of up to 24 letters as a number in base 32, as `key_step`. Any other byte gives 2 ^ 125.
+abbrev pub wide_step : ℕ → ℕ → ℕ
+wide_step key b =
+    cond (leb 97 (lower b) && leb (lower b) 122 && ltb key 1329227995784915872903807060280344576) (key * 32 + (lower b - 96)) 42535295865117307932921825928971026432
+
+-- The same, with the apostrophe (39) as a 27th letter.
+abbrev pub text_step : ℕ → ℕ → ℕ
+text_step key b =
+    cond (leb 97 (lower b) && leb (lower b) 122 && ltb key 1329227995784915872903807060280344576) (key * 32 + (lower b - 96))
+    (cond (eqb (lower b) 39 && ltb key 1329227995784915872903807060280344576) (key * 32 + 27) 42535295865117307932921825928971026432)
+
+abbrev pub text_from : ℕ → List ℕ → ℕ
+text_from key [] = key
+text_from key (b ∷ rest) = text_from (text_step key b) rest
+
+abbrev pub in_contractions : ℕ → Bool
+in_contractions k =
+    eqb k (text_from 0 (bytes "don't"))
+    || eqb k (text_from 0 (bytes "doesn't"))
+    || eqb k (text_from 0 (bytes "didn't"))
+    || eqb k (text_from 0 (bytes "isn't"))
+    || eqb k (text_from 0 (bytes "aren't"))
+    || eqb k (text_from 0 (bytes "wasn't"))
+    || eqb k (text_from 0 (bytes "weren't"))
+    || eqb k (text_from 0 (bytes "haven't"))
+    || eqb k (text_from 0 (bytes "hasn't"))
+    || eqb k (text_from 0 (bytes "hadn't"))
+    || eqb k (text_from 0 (bytes "won't"))
+    || eqb k (text_from 0 (bytes "wouldn't"))
+    || eqb k (text_from 0 (bytes "can't"))
+    || eqb k (text_from 0 (bytes "couldn't"))
+    || eqb k (text_from 0 (bytes "shouldn't"))
+    || eqb k (text_from 0 (bytes "i'm"))
+    || eqb k (text_from 0 (bytes "i've"))
+    || eqb k (text_from 0 (bytes "i'll"))
+    || eqb k (text_from 0 (bytes "i'd"))
+    || eqb k (text_from 0 (bytes "you're"))
+    || eqb k (text_from 0 (bytes "you've"))
+    || eqb k (text_from 0 (bytes "you'll"))
+    || eqb k (text_from 0 (bytes "you'd"))
+    || eqb k (text_from 0 (bytes "he's"))
+    || eqb k (text_from 0 (bytes "she's"))
+    || eqb k (text_from 0 (bytes "it's"))
+    || eqb k (text_from 0 (bytes "we're"))
+    || eqb k (text_from 0 (bytes "we've"))
+    || eqb k (text_from 0 (bytes "we'll"))
+    || eqb k (text_from 0 (bytes "they're"))
+    || eqb k (text_from 0 (bytes "they've"))
+    || eqb k (text_from 0 (bytes "they'll"))
+    || eqb k (text_from 0 (bytes "that's"))
+    || eqb k (text_from 0 (bytes "what's"))
+    || eqb k (text_from 0 (bytes "where's"))
+    || eqb k (text_from 0 (bytes "who's"))
+    || eqb k (text_from 0 (bytes "how's"))
+    || eqb k (text_from 0 (bytes "there's"))
+    || eqb k (text_from 0 (bytes "let's"))
+    || eqb k (text_from 0 (bytes "y'all"))
+    || eqb k (text_from 0 (bytes "ain't"))
+
+-- Whether a word is on the everyday list. `whole` is the key of all of it, for the contractions.
+-- `key` is the key of the part since the last dash, and `short` is the same part's key for the
+-- number lists. Each part has to be in the table, and no firm number word. `st` is 1 after an
+-- apostrophe and 2 after 's, which may only end the word. A byte from 128 up is not ASCII, and
+-- then the word is not on the list.
+abbrev pub everyday_from : Bool → ℕ → ℕ → ℕ → ℕ → Bool → List ℕ → Bool
+everyday_from ascii whole key short st good [] =
+    ascii && (in_contractions whole || (good && not (eqb st 1) && listed key && not (firm_key short)))
+everyday_from ascii whole key short st good (b ∷ rest) =
+    cond (eqb st 0)
+      (cond (eqb b 45)
+        (everyday_from (ascii && ltb b 128) (text_step whole b) 0 0 st (good && listed key && not (firm_key short)) rest)
+      (cond (eqb b 39) (everyday_from (ascii && ltb b 128) (text_step whole b) key short 1 good rest)
+      (everyday_from (ascii && ltb b 128) (text_step whole b) (wide_step key b) (key_step short b) st good rest)))
+    (cond (eqb st 1)
+      (everyday_from (ascii && ltb b 128) (text_step whole b) key short (cond (eqb (lower b) 115) 2 st)
+        (good && eqb (lower b) 115) rest)
+      (everyday_from (ascii && ltb b 128) (text_step whole b) key short st false rest))
+
+abbrev pub everyday_word : List ℕ → Bool
+everyday_word core = everyday_from true 0 0 0 0 true core
+
+-- A letter or a digit, ASCII only.
+abbrev pub is_alnum : ℕ → Bool
+is_alnum b = is_digit b || (leb 65 b && leb b 90) || (leb 97 b && leb b 122)
+
+-- A mask that the earlier steps wrote: every byte is ASCII, one is `#` (35), and there is no letter
+-- or digit but for an ordinal ending (st, nd, rd, th, either case) at the end, straight after a `#`.
+-- `n` counts the letters and digits up to 3, and `x`, `y`, `z` are the last three bytes in lower case.
+abbrev pub is_mask_from : Bool → Bool → ℕ → ℕ → ℕ → ℕ → List ℕ → Bool
+is_mask_from hash ascii n x y z [] =
+    hash && ascii
+    && (eqb n 0
+      || (eqb n 2 && eqb x 35
+        && ((eqb y 115 && eqb z 116) || (eqb y 110 && eqb z 100) || (eqb y 114 && eqb z 100) || (eqb y 116 && eqb z 104))))
+is_mask_from hash ascii n x y z (b ∷ rest) =
+    is_mask_from (hash || eqb b 35) (ascii && ltb b 128) (cond (is_alnum b && ltb n 3) (n + 1) n) y z (lower b) rest
+
+abbrev pub is_mask : List ℕ → Bool
+is_mask core = is_mask_from false true 0 0 0 0 core
+
+-- A word stays if it has no letter, digit or `#`, if it is a mask, or if it is on the everyday list.
+-- Any other word becomes "[x]". The punctuation around it stays.
+abbrev pub training_word : List ℕ → List ℕ → List ℕ
+training_word out w =
+    (cond (eqb (bare_bounds w).0 (bare_bounds w).1 || is_mask (bare w) || everyday_word (bare w))
+      ((out ++ drop 0 (take (bare_bounds w).0 w)) ++ bare w)
+      ((out ++ drop 0 (take (bare_bounds w).0 w)) ++ bytes "[x]"))
+    ++ drop (bare_bounds w).1 (take (length w) w)
+
+-- Each word between single spaces (32) of a strict line.
+abbrev pub training_from : List ℕ → List ℕ → ℕ → ℕ → List ℕ → List ℕ
+training_from line out i ws [] = training_word out (drop ws (take i line))
+training_from line out i ws (b ∷ rest) =
+    cond (eqb b 32)
+      (training_from line (training_word out (drop ws (take i line)) ++ [ 32 ]) (i + 1) (i + 1) rest)
+      (training_from line out (i + 1) ws rest)
+
+abbrev pub training_line : List ℕ → List ℕ → List ℕ
+training_line out line = training_from line out 0 0 line
+
+-- ---- The whole input
+
+-- One line and its ending. In mode 0 the line is scrubbed. In mode 1 it is then made strict, and in
+-- any other mode the strict line is made a training line. But for mode 0, whatever is written, the
+-- ending too, has each digit as `#`. Mode 3 is not written line by line.
+abbrev pub write_line : List ℕ → List ℕ → List ℕ → ℕ → List ℕ
+write_line out text ending mode =
+    cond (eqb mode 0) ((out ++ spoken_line text) ++ ending)
+    (cond (eqb mode 1) ((out ++ mask_all true (strict_line [] (spoken_line text))) ++ mask_all true ending)
+      ((out ++ mask_all true (training_line [] (strict_line [] (spoken_line text)))) ++ mask_all true ending))
+
+-- A line ends at a line feed (10), or at the input's end. The carriage returns (13) at its end and
+-- the line feed are kept as they are, and what is before them is scrubbed. `from` is where the line
+-- began, and `stop` is after its last byte that isn't a carriage return.
+abbrev pub lines_from : ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+lines_from mode input out i from stop [] =
+    cond (ltb from i) (write_line out (drop from (take stop input)) (drop stop (take i input)) mode) out
+lines_from mode input out i from stop (b ∷ rest) =
+    cond (eqb b 10)
+      (lines_from mode input
+        (write_line out (drop from (take stop input)) (drop stop (take i input)) mode ++ [ 10 ])
+        (i + 1) (i + 1) (i + 1) rest)
+      (lines_from mode input out (i + 1) from (cond (eqb b 13) stop (i + 1)) rest)
+
+-- The input line by line: mode 0 is the plain scrub, 1 is strict, and any other is training.
+abbrev pub lines : ℕ → List ℕ → List ℕ
+lines mode input = lines_from mode input [] 0 0 0 input
+
+-- What the program writes for this input. Mode 3 is the core rule alone over all of it. A line
+-- feed is no digit or separator, so that is the same as the core rule on each line.
+abbrev pub transcript : ℕ → List ℕ → List ℕ
+transcript mode input = cond (eqb mode 3) (scrub input) (lines mode input)
+
+-- No byte is an ASCII digit, `0` to `9`.
+abbrev pub NoDigits : List ℕ → Type 0
+NoDigits output = (i x : ℕ) → get_elem? output i ≡ Some x → is_digit x ≡ false
+
+-- ---- The arguments
+
+abbrev pub same_from : List ℕ → ℕ → Bool → List ℕ → Bool
+same_from flag i same [] = same && eqb i (length flag)
+same_from flag i same (b ∷ rest) =
+    cond (ltb i (length flag)) (same_from flag (i + 1) (same && eqb (get_or flag i 0) b) rest)
+      (same_from flag i false rest)
+
+-- Whether `text` is `flag`, byte for byte.
+abbrev pub same_text : (text flag : List ℕ) → Bool
+same_text text flag = same_from flag 0 true text
+
+abbrev pub mode_from : Bool → Bool → Bool → List (List ℕ) → ℕ
+mode_from strict training core [] = cond core 3 (cond training 2 (cond strict 1 0))
+mode_from strict training core (argument ∷ rest) =
+    mode_from (strict || same_text argument (bytes "--strict"))
+      (training || same_text argument (bytes "--training"))
+      (core || same_text argument (bytes "--core")) rest
+
+-- The mode is 3, the core rule alone, if any argument is `--core`, the program's own name
+-- included. Else it is 2, training, if one is `--training`. Else it is 1, strict, if one is
+-- `--strict`, and else 0.
+abbrev pub mode_of : List (List ℕ) → ℕ
+mode_of arguments = mode_from false false false arguments
+
+-- ---- What the program claims of its system calls
+
+-- It has only read from descriptor 0 and written to descriptor 1. What it has written, and then
+-- `left`, is `transcript mode` of all that it has read.
+abbrev pub Lags : (mode : ℕ) → List Exchange → (left : List ℕ) → Type 0
+Lags mode calls left =
+    (read written : List ℕ) × Transfers 0 1 calls read written × (written ++ left ≡ transcript mode read)
+
+-- After every call: the output so far is the start of `transcript mode` of the input so far.
+abbrev pub Scrubbing : (mode : ℕ) → List Exchange → Type 0
+Scrubbing mode calls = (left : List ℕ) × Lags mode calls left
+
+-- A read that asked for bytes got none, which is the input's end, and each later call was a
+-- write to descriptor 1.
+abbrev pub SawEnd : List Exchange → Type 0
+SawEnd calls =
+    (earlier writes : List Exchange) × (last : Exchange)
+    × ((earlier ++ [ last ]) ++ writes ≡ calls)
+    × (is_transfer "read" 0 last ≡ true)
+    × (last.result ≡ pos 0)
+    × (all (is_transfer "write" 1) writes ≡ true)
+
+-- The input has ended, and the output is `transcript mode` of all of it.
+abbrev pub IsDone : (mode : ℕ) → List Exchange → Type 0
+IsDone mode calls = Lags mode calls [] × SawEnd calls
+
+abbrev pub Exits : (mode status : ℕ) → List Exchange → Type 0
+Exits mode status calls = ((status ≡ 0) × IsDone mode calls) ⊎ (status ≡ 1)

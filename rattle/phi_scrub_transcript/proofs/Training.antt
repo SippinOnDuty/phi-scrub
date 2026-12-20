@@ -1,0 +1,191 @@
+-- The steps of the search in the table of everyday words.
+
+from Rattle.phi_scrub_transcript.specs use FindsAll, Listed, listed, search
+from Rattle.phi_scrub_transcript.types use EVERYDAY
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+
+pub search_none : (key lo hi : ℕ) → search key 0 lo hi ≡ false
+unfolding search
+search_none _ _ _ = refl
+
+pub search_step : (key fuel lo hi : ℕ)
+    → 0 < fuel
+    → search key fuel lo hi
+      ≡ cond (ltb lo hi)
+          (cond (eqb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) true
+          (cond (ltb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) (search key (fuel - 1) (lo + (hi - lo) / 2 + 1) hi)
+          (search key (fuel - 1) lo (lo + (hi - lo) / 2))))
+          false
+unfolding search
+search_step _ zero _ _ some = absurd (omega only some)
+search_step key (suc fuel) lo hi _ =
+    let same : suc fuel - 1 ≡ fuel = omega in
+    rw same refl
+
+-- ---- What a found key says: it is an entry of the table
+
+-- Some entry below `hi` is `key`.
+abbrev Found : ℕ → ℕ → Type 0
+Found key hi = (i : ℕ) × (i < hi) × (get_or EVERYDAY i 0 ≡ key)
+
+search_suc : (key fuel lo hi : ℕ)
+    → search key (suc fuel) lo hi
+      ≡ cond (ltb lo hi)
+          (cond (eqb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) true
+          (cond (ltb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) (search key fuel (lo + (hi - lo) / 2 + 1) hi)
+          (search key fuel lo (lo + (hi - lo) / 2))))
+          false
+unfolding search
+search_suc _ _ _ _ = refl
+
+-- One halving: if both halves are sound, so is the whole.
+sound_step : (key fuel lo hi : ℕ)
+    → ((search key fuel (lo + (hi - lo) / 2 + 1) hi ≡ false) ⊎ Found key hi)
+    → ((search key fuel lo (lo + (hi - lo) / 2) ≡ false) ⊎ Found key (lo + (hi - lo) / 2))
+    → (search key (suc fuel) lo hi ≡ false) ⊎ Found key hi
+sound_step key fuel lo hi right left =
+    go (ltb lo hi) refl (eqb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) refl
+      (ltb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) refl
+  where
+    go : (a : Bool) → ltb lo hi ≡ a
+        → (b : Bool) → eqb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key ≡ b
+        → (c : Bool) → ltb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key ≡ c
+        → (search key (suc fuel) lo hi ≡ false) ⊎ Found key hi
+    go false ea _ _ _ _ = inl (grind only (search_suc key fuel lo hi, ea))
+    go true ea true eb _ _ = inr (lo + (hi - lo) / 2, grind only ea, grind only eb)
+    go true ea false eb true ec =
+        elim right [
+        | inl none ↦ inl (grind only (search_suc key fuel lo hi, ea, eb, ec, none))
+        | inr found ↦ inr found
+        ]
+    go true ea false eb false ec =
+        elim left [
+        | inl none ↦ inl (grind only (search_suc key fuel lo hi, ea, eb, ec, none))
+        | inr found ↦ inr (found.0, grind only (ea, found.1), found.2)
+        ]
+
+-- The search says yes only for a key that is an entry of the table. This needs no order in the table.
+search_sound : (key fuel lo hi : ℕ) → (search key fuel lo hi ≡ false) ⊎ Found key hi
+search_sound key zero lo hi = inl (search_none key lo hi)
+search_sound key (suc fuel) lo hi =
+    sound_step key fuel lo hi (search_sound key fuel (lo + (hi - lo) / 2 + 1) hi)
+      (search_sound key fuel lo (lo + (hi - lo) / 2))
+
+pub listed_sound : (key : ℕ) → listed key ≡ true → Listed key
+listed_sound key found =
+    elim (search_sound key 64 0 8383) [
+    | inl none ↦ absurd (grind only (none, found))
+    | inr entry ↦ entry
+    ]
+
+-- ---- The table is in strictly rising order
+
+-- Each entry is more than the one before it, and the first is more than `before`.
+abbrev pub rising : ℕ → List ℕ → Bool
+rising _ [] = true
+rising before (x ∷ rest) = ltb before x && rising x rest
+
+pub table_rising : rising 0 EVERYDAY ≡ true
+table_rising = refl
+
+table_length : length EVERYDAY ≡ 8383
+table_length = refl
+
+-- In a rising list each entry is more than `before`.
+rising_at : (xs : List ℕ) (before : ℕ) → rising before xs ≡ true
+    → (i x : ℕ) → get_elem? xs i ≡ Some x → before < x
+rising_at [] _ _ i x at = absurd (grind_qf only at)
+rising_at (z ∷ xs) before up zero x at = grind
+rising_at (z ∷ xs) before up (suc i) x at =
+    let rest : rising z xs ≡ true = grind in
+    let first : before < z = grind in
+    omega only (first, rising_at xs z rest i x at)
+
+-- In a rising list a later entry is not less than an earlier one.
+rising_le : (xs : List ℕ) (before : ℕ) → rising before xs ≡ true
+    → (i j x y : ℕ) → i ≤ j → get_elem? xs i ≡ Some x → get_elem? xs j ≡ Some y → x ≤ y
+rising_le [] _ _ i j x y _ at _ = absurd (grind_qf only at)
+rising_le (z ∷ xs) before up zero zero x y _ at_i at_j = grind
+rising_le (z ∷ xs) before up zero (suc j) x y _ at_i at_j =
+    let rest : rising z xs ≡ true = grind in
+    let same : z ≡ x = grind in
+    omega only (same, rising_at xs z rest j y at_j)
+rising_le (z ∷ xs) before up (suc i) zero x y order _ _ = absurd (omega only order)
+rising_le (z ∷ xs) before up (suc i) (suc j) x y order at_i at_j =
+    let rest : rising z xs ≡ true = grind in
+    rising_le xs z rest i j x y (omega only order) at_i at_j
+
+-- ---- The search finds every entry of the table
+
+-- 2 to the power `fuel`: how many entries `fuel` halvings can cover.
+abbrev reach : ℕ → ℕ
+reach zero = 1
+reach (suc fuel) = 2 * reach fuel
+
+-- One halving: the entry at `i` is found, if it is found in whichever half it lies.
+find_step : (key fuel lo hi i : ℕ)
+    → lo ≤ i → i < hi → hi ≤ 8383 → hi - lo < reach (suc fuel)
+    → get_elem? EVERYDAY i ≡ Some key
+    → ((low high : ℕ) → low ≤ i → i < high → high ≤ 8383 → high - low < reach fuel → search key fuel low high ≡ true)
+    → search key (suc fuel) lo hi ≡ true
+find_step key fuel lo hi i least below top near entry halves =
+    go (eqb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) refl
+      (ltb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key) refl
+      (ltb (lo + (hi - lo) / 2) i) refl
+      (ltb i (lo + (hi - lo) / 2)) refl
+  where
+    inside : lo + (hi - lo) / 2 < length EVERYDAY
+    inside = omega only (table_length, least, below, top)
+    middle : get_elem? EVERYDAY (lo + (hi - lo) / 2) ≡ Some (get_or EVERYDAY (lo + (hi - lo) / 2) 0)
+    middle = get_elem?-eq-get_or EVERYDAY 0 inside
+    go : (b : Bool) → eqb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key ≡ b
+        → (c : Bool) → ltb (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key ≡ c
+        → (d : Bool) → ltb (lo + (hi - lo) / 2) i ≡ d
+        → (e : Bool) → ltb i (lo + (hi - lo) / 2) ≡ e
+        → search key (suc fuel) lo hi ≡ true
+    go true eb _ _ _ _ _ _ = grind only (search_suc key fuel lo hi, eb, least, below)
+    go false eb true ec true ed _ _ =
+        let right = halves (lo + (hi - lo) / 2 + 1) hi (grind only ed) below top (omega only (near, least, below)) in
+        grind only (search_suc key fuel lo hi, eb, ec, right, least, below)
+    go false eb true ec false ed _ _ =
+        let order = rising_le EVERYDAY 0 table_rising i (lo + (hi - lo) / 2) key (get_or EVERYDAY (lo + (hi - lo) / 2) 0) (grind only ed) entry middle in
+        absurd (grind only (order, ec))
+    go false eb false ec _ _ true ee =
+        let left = halves lo (lo + (hi - lo) / 2) least (grind only ee) (omega only (top, least, below)) (omega only (near, least, below)) in
+        grind only (search_suc key fuel lo hi, eb, ec, left, least, below)
+    go false eb false ec _ _ false ee =
+        let order = rising_le EVERYDAY 0 table_rising (lo + (hi - lo) / 2) i (get_or EVERYDAY (lo + (hi - lo) / 2) 0) key (grind only ee) middle entry in
+        absurd (grind only (order, eb, ec))
+
+find : (key fuel lo hi i : ℕ)
+    → lo ≤ i → i < hi → hi ≤ 8383 → hi - lo < reach fuel
+    → get_elem? EVERYDAY i ≡ Some key
+    → search key fuel lo hi ≡ true
+find key zero lo hi i least below _ near _ = absurd (omega only (least, below, near))
+find key (suc fuel) lo hi i least below top near entry =
+    find_step key fuel lo hi i least below top near entry
+      (λ low high least' below' top' near'. find key fuel low high i least' below' top' near' entry)
+
+-- The table is in rising order and the search halves it at most 64 times, so every entry is found.
+pub listed_complete : (key i : ℕ) → get_elem? EVERYDAY i ≡ Some key → listed key ≡ true
+listed_complete key i entry =
+    let inside : i < length EVERYDAY = at_bound EVERYDAY i entry in
+    find key 64 0 8383 i omega (omega only (inside, table_length)) omega omega entry
+
+pub listed_finds_all : (key : ℕ) → FindsAll key (listed key)
+listed_finds_all key i below entry =
+    let inside : i < length EVERYDAY = omega only (below, table_length) in
+    listed_complete key i (get_elem?-eq-get_or EVERYDAY 0 inside ∙ ap Some entry)

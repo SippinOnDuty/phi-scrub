@@ -1,0 +1,324 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.phi_scrub_transcript.crate.given use
+    append-given,
+    bare_bounds-given,
+    count_run-given,
+    emit-given,
+    read_all-given,
+    scrub_bytes-given,
+    write_all-given,
+    word_key-given,
+    set_scan-given,
+    ordinal_scan-given,
+    parts_weight-given,
+    has_byte-given,
+    has_mark-given,
+    is_date-given,
+    typed_email-given,
+    typed_domain-given,
+    split_words-given,
+    tld_chain-given,
+    spoken_emails-given,
+    scan_run-given,
+    part_has_mark-given,
+    hide_body-given,
+    part_end-given,
+    firm_parts-given,
+    hide_parts_body-given,
+    write_pieces-given,
+    scrub_lines-given,
+    has_digit-given,
+    strict_words-given,
+    class_run-given,
+    strict_line-given,
+    same_text-given,
+    mode_of-given,
+    everyday_key-given,
+    everyday_word-given,
+    is_mask-given,
+    training_line-given
+from Rattle.phi_scrub_transcript.specs use Lags, SawEnd, Transfers, mask_all, run, run_len, scrub_from
+use Rattle.phi_scrub_transcript.specs as specs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub count_run {𝓁} : count_run-given {𝓁, _}
+count_run = record {
+  loop-i = λ now.
+      (now.i ≤ length now.input.now)
+      × (now.digits ≤ now.i)
+      × (now.i + run_len (drop now.i now.input.now) ≡ now.start + run_len (drop now.start now.input.now))
+      × (now.digits + run (drop now.i now.input.now) ≡ run (drop now.start now.input.now));
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub emit {𝓁} : emit-given {𝓁, _}
+emit = record {
+  loop-b = λ now.
+      now.out.old ++ mask_all now.masking now.b-iterator
+      ≡ now.args.out.old ++ mask_all now.masking now.span.now;
+}
+
+abbrev pub scrub_bytes {𝓁} : scrub_bytes-given {𝓁, _}
+scrub_bytes = record {
+  loop-i = λ now.
+      (now.i ≤ length now.input.now)
+      × (now.out ++ scrub_from 0 (drop now.i now.input.now) ≡ scrub_from 0 now.input.now);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub append {𝓁} : append-given {𝓁, _}
+append = record {
+  loop-b = λ now. now.bytes.old ++ now.b-iterator ≡ now.args.bytes.old ++ now.more.now;
+}
+
+abbrev pub read_all {𝓁} : read_all-given {𝓁, _}
+read_all = record {
+  loop-count = λ now. Transfers 0 1 now.io.now now.input [] × (length now.buffer ≡ 4096);
+}
+
+abbrev pub write_all {𝓁} : write_all-given {𝓁, _}
+write_all = record {
+  loop-bytes = λ now. Lags now.mode now.io.now now.bytes.now × SawEnd now.io.now;
+}
+
+abbrev pub bare_bounds {𝓁} : bare_bounds-given {𝓁, _}
+bare_bounds = record {
+  loop-b = λ now.
+      (now.lead ≤ now.end)
+      × (now.end ≤ now.i)
+      × (now.i + length now.b-iterator ≡ length now.w.now)
+      × (specs.bare_from now.i now.lead now.end now.b-iterator ≡ specs.bare_from 0 0 0 now.w.now);
+}
+
+abbrev pub word_key {𝓁} : word_key-given {𝓁, _}
+word_key = record {
+  loop-b = λ now. specs.key_from now.key now.b-iterator ≡ specs.key_from 0 now.s.now;
+}
+
+abbrev pub set_scan {𝓁} : set_scan-given {𝓁, _}
+set_scan = record {
+  loop-b = λ now. specs.set_from now.ok now.count now.st now.b-iterator ≡ specs.set_from true 0 0 now.s.now;
+}
+
+abbrev pub ordinal_scan {𝓁} : ordinal_scan-given {𝓁, _}
+ordinal_scan = record {
+  loop-b = λ now.
+      specs.ordinal_from now.leading now.digits now.n now.x now.y now.b-iterator
+      ≡ specs.ordinal_from true 0 0 0 0 now.s.now;
+}
+
+abbrev pub parts_weight {𝓁} : parts_weight-given {𝓁, _}
+parts_weight = record {
+  loop-b = λ now.
+      specs.parts_from now.total now.good now.plen now.alld now.key now.b-iterator
+      ≡ specs.parts_from 0 true 0 true 0 now.s.now;
+}
+
+abbrev pub has_byte {𝓁} : has_byte-given {𝓁, _}
+has_byte = record {
+  loop-b = λ now. specs.has_from now.found now.x now.b-iterator ≡ specs.has_from false now.x now.s.now;
+}
+
+abbrev pub has_mark {𝓁} : has_mark-given {𝓁, _}
+has_mark = record {
+  loop-b = λ now. specs.mark_from now.found now.b-iterator ≡ specs.mark_from false now.s.now;
+}
+
+abbrev pub is_date {𝓁} : is_date-given {𝓁, _}
+is_date = record {
+  loop-b = λ now.
+      specs.date_from now.sep now.ok now.n now.plen now.b-iterator
+      ≡ specs.date_from now.sep true 0 0 now.s.now;
+}
+
+abbrev pub typed_email {𝓁} : typed_email-given {𝓁, _}
+typed_email = record {
+  loop-b = λ now.
+      specs.mail_from now.first now.seen now.good now.after now.b-iterator
+      ≡ specs.mail_from true false false false now.w.now;
+}
+
+abbrev pub typed_domain {𝓁} : typed_domain-given {𝓁, _}
+typed_domain = record {
+  loop-b = λ now.
+      specs.domain_from now.first now.good now.key now.b-iterator ≡ specs.domain_from true false 0 now.s.now;
+}
+
+abbrev pub split_words {𝓁} : split_words-given {𝓁, _}
+split_words = record {
+  loop-i = λ now.
+      (now.ws ≤ now.i)
+      × (now.i ≤ length now.core.now)
+      × (specs.words_from now.core.now now.pieces now.i now.ws now.inside (drop now.i now.core.now)
+        ≡ specs.split_words now.core.now);
+  loop-i-measure = λ now. length now.core - now.i;
+}
+
+abbrev pub tld_chain {𝓁} : tld_chain-given {𝓁, _}
+tld_chain = record {
+  loop-k = λ now.
+      specs.chain_from now.ps.now now.k now.end now.skip (drop now.k now.ps.now)
+      ≡ specs.tld_chain now.ps.now now.from;
+  loop-k-measure = λ now. length now.ps - now.k;
+}
+
+abbrev pub spoken_emails {𝓁} : spoken_emails-given {𝓁, _}
+spoken_emails = record {
+  loop-i = λ now.
+      specs.mails_from now.ps.now now.out now.i now.skip now.last now.last2 now.name now.before
+        (drop now.i now.ps.now)
+      ≡ specs.spoken_emails now.ps.now;
+  loop-i-measure = λ now. length now.ps - now.i;
+}
+
+abbrev pub scan_run {𝓁} : scan_run-given {𝓁, _}
+scan_run = record {
+  loop-i = λ now.
+      specs.run_from now.q.now now.i now.total now.has_digit now.slashes now.skip (drop now.i now.q.now)
+      ≡ specs.scan_run now.q.now now.start;
+  loop-i-measure = λ now. length now.q - now.i;
+}
+
+abbrev pub part_has_mark {𝓁} : part_has_mark-given {𝓁, _}
+part_has_mark = record {
+  loop-k = λ now. specs.pm_from (drop now.k now.body.now) ≡ specs.pm_from (drop now.j now.body.now);
+  loop-k-measure = λ now. length now.body - now.k;
+}
+
+abbrev pub hide_body {𝓁} : hide_body-given {𝓁, _}
+hide_body = record {
+  loop-j = λ now.
+      specs.hide_from now.body.now now.out.old now.j now.fresh now.masking (drop now.j now.body.now)
+      ≡ specs.hide_from now.body.now now.args.out.old 0 true false now.body.now;
+  loop-j-measure = λ now. length now.body - now.j;
+}
+
+abbrev pub part_end {𝓁} : part_end-given {𝓁, _}
+part_end = record {
+  loop-k = λ now. specs.end_from now.k (drop now.k now.body.now) ≡ specs.end_from now.j (drop now.j now.body.now);
+  loop-k-measure = λ now. length now.body - now.k;
+}
+
+abbrev pub firm_parts {𝓁} : firm_parts-given {𝓁, _}
+firm_parts = record {
+  loop-j = λ now.
+      specs.firm_from now.body.now now.j now.fresh now.found (drop now.j now.body.now)
+      ≡ specs.firm_from now.body.now 0 true false now.body.now;
+  loop-j-measure = λ now. length now.body - now.j;
+}
+
+abbrev pub hide_parts_body {𝓁} : hide_parts_body-given {𝓁, _}
+hide_parts_body = record {
+  loop-j = λ now.
+      specs.parts_hidden now.body.now now.out.old now.j now.fresh now.skip (drop now.j now.body.now)
+      ≡ specs.parts_hidden now.body.now now.args.out.old 0 true false now.body.now;
+  loop-j-measure = λ now. length now.body - now.j;
+}
+
+abbrev pub write_pieces {𝓁} : write_pieces-given {𝓁, _}
+write_pieces = record {
+  loop-i = λ now.
+      specs.pieces_from now.core.now now.q.now now.out.old now.i now.run_end now.hiding (drop now.i now.q.now)
+      ≡ specs.pieces_from now.core.now now.q.now now.args.out.old 0 0 false now.q.now;
+  loop-i-measure = λ now. length now.q - now.i;
+}
+
+abbrev pub scrub_lines {𝓁} : scrub_lines-given {𝓁, _}
+scrub_lines = record {
+  loop-i = λ now.
+      (now.from ≤ now.stop)
+      × (now.stop ≤ now.i)
+      × (now.i ≤ length now.input.now)
+      × (specs.lines_from now.mode now.input.now now.out now.i now.from now.stop (drop now.i now.input.now)
+        ≡ specs.lines now.mode now.input.now);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub has_digit {𝓁} : has_digit-given {𝓁, _}
+has_digit = record {
+  loop-b = λ now. specs.digit_from now.found now.b-iterator ≡ specs.digit_from false now.s.now;
+}
+
+abbrev pub strict_words {𝓁} : strict_words-given {𝓁, _}
+strict_words = record {
+  loop-i = λ now.
+      (now.ws ≤ now.i)
+      × (now.i ≤ length now.line.now)
+      × (specs.strict_words_from now.line.now now.words now.i now.ws (drop now.i now.line.now)
+        ≡ specs.strict_words now.line.now);
+  loop-i-measure = λ now. length now.line - now.i;
+}
+
+abbrev pub class_run {𝓁} : class_run-given {𝓁, _}
+class_run = record {
+  loop-i = λ now.
+      specs.class_run_from now.i now.sure now.maybe now.size now.digits (drop now.i now.words.now)
+      ≡ specs.class_run now.words.now now.start;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub strict_line {𝓁} : strict_line-given {𝓁, _}
+strict_line = record {
+  loop-i = λ now.
+      specs.strict_from now.line.now now.words now.out.old now.i now.run_end now.all (drop now.i now.words)
+      ≡ specs.strict_from now.line.now now.words now.args.out.old 0 0 false now.words;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub same_text {𝓁} : same_text-given {𝓁, _}
+same_text = record {
+  loop-b = λ now. specs.same_from now.flag.now now.i now.same now.b-iterator ≡ specs.same_from now.flag.now 0 true now.text.now;
+}
+
+abbrev pub mode_of {𝓁} : mode_of-given {𝓁, _}
+mode_of = record {
+  loop-arguments = λ now.
+      specs.mode_from now.strict now.training now.core now.arguments ≡ specs.mode_from false false false now.args.arguments;
+}
+
+abbrev pub everyday_key {𝓁} : everyday_key-given {𝓁, _}
+everyday_key = record {
+  loop-fuel = λ now.
+      (now.lo ≤ now.hi)
+      × (now.hi ≤ 8383)
+      × (specs.search now.key now.fuel now.lo now.hi ≡ specs.search now.key 64 0 8383);
+  loop-fuel-measure = λ now. now.fuel;
+}
+
+abbrev pub everyday_word {𝓁} : everyday_word-given {𝓁, _}
+everyday_word = record {
+  loop-b = λ now.
+      specs.everyday_from now.ascii now.whole now.key now.short now.st now.good now.b-iterator
+      ≡ specs.everyday_from true 0 0 0 0 true now.core.now;
+}
+
+abbrev pub is_mask {𝓁} : is_mask-given {𝓁, _}
+is_mask = record {
+  loop-b = λ now.
+      specs.is_mask_from now.hash now.ascii now.n now.x now.y now.z now.b-iterator
+      ≡ specs.is_mask_from false true 0 0 0 0 now.core.now;
+}
+
+abbrev pub training_line {𝓁} : training_line-given {𝓁, _}
+training_line = record {
+  loop-i = λ now.
+      (now.ws ≤ now.i)
+      × (now.i ≤ length now.line.now)
+      × (specs.training_from now.line.now now.out.old now.i now.ws (drop now.i now.line.now)
+        ≡ specs.training_line now.args.out.old now.line.now);
+  loop-i-measure = λ now. length now.line - now.i;
+}

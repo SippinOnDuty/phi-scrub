@@ -1,0 +1,3180 @@
+//! The full scrubber of the Rust crate `phi-scrub`, line by line: the core rule (in every run of
+//! digits and separators that holds 7 or more digits, each digit becomes `#`), then numbers, dates
+//! and emails as people say them. With `--strict`, every number that is left is masked too. With
+//! `--training`, every word that is not on a closed list of everyday words becomes `[x]` as well.
+//!
+//! A byte from 128 up counts as a letter. See PROOF_TRANSCRIPT.md for where that differs from Rust.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::env::{self, Args};
+use std::io::{self, Errno};
+
+ghost { from native.List use get_or };
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+
+const KEEP: u8 = 0;
+const HIDE: u8 = 1;
+const EMAIL: u8 = 2;
+
+#[derive(Clone, Copy)]
+struct Piece {
+    ws: usize,
+    we: usize,
+    kind: u8,
+    weight: usize,
+    key: u64,
+    empty: bool,
+    digitish: bool,
+    typed: bool,
+}
+
+
+#[total]
+fn is_digit(b: u8) -> bool
+    ensures { result ≡ specs.is_digit b }
+{
+    b >= 48 && b <= 57
+}
+
+#[total]
+fn is_num(b: u8) -> bool
+    ensures { result ≡ specs.is_num b }
+{
+    is_digit(b) || b == 32 || b == 45 || b == 46 || b == 47 || b == 40 || b == 41
+}
+
+/// Where the run of digits and separators that starts at `start` ends, and how many digits it holds.
+#[total]
+fn count_run(input: &[u8], start: usize) -> (usize, usize)
+    requires { start ≤ length input.now }
+    ensures end { result.0 ≡ start + specs.run_len (drop start input.now) }
+    ensures bound { result.0 ≤ length input.now }
+    ensures digits { result.1 ≡ specs.run (drop start input.now) }
+{
+    let mut i: usize = start;
+    let mut digits: usize = 0;
+    while i < input.len() {
+        let b = input[i];
+        if !is_num(b) {
+            return (i, digits);
+        }
+        if is_digit(b) {
+            digits += 1;
+        }
+        i += 1;
+    }
+    (i, digits)
+}
+
+/// Appends `span`, with each digit as `#` if `masking`.
+#[total]
+fn emit(out: &mut Vec<u8>, span: &[u8], masking: bool)
+    ensures { out.new ≡ out.old ++ specs.mask_all masking span.now }
+{
+    for &b in span {
+        if masking && is_digit(b) {
+            out.push(35);
+        } else {
+            out.push(b);
+        }
+    }
+}
+
+/// The loop. Its contract says what the result is, and `scrub` below says what follows from that.
+#[total]
+fn scrub_bytes(input: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.scrub input.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < input.len() {
+        let (end, digits) = count_run(input, i);
+        if end == i {
+            out.push(input[i]);
+            i += 1;
+        } else {
+            emit(&mut out, &input[i..end], digits >= 7);
+            i = end;
+        }
+    }
+    out
+}
+
+/// In every run of digits and separators that holds 7 or more digits, each digit becomes `#`.
+/// The clauses are SPEC.md's theorems. `#[total]` is theorem 5: it ends, and never panics.
+#[total]
+pub fn scrub(input: &[u8]) -> Vec<u8>
+    ensures spec { result ≡ specs.scrub input.now }
+    ensures no_leak { specs.NoLeak result }
+    ensures only_digits_change { specs.OnlyDigitsChange input.now result }
+    ensures length { length result ≡ length input.now }
+    ensures idempotent { specs.Idempotent result }
+    ensures no_over_masking { specs.NoOverMasking input.now result }
+{
+    scrub_bytes(input)
+}
+
+#[total]
+fn append(bytes: &mut Vec<u8>, more: &[u8])
+    ensures { bytes.new ≡ bytes.old ++ more.now }
+{
+    for &b in more {
+        bytes.push(b);
+    }
+}
+
+#[total]
+fn in_ones(k: u64) -> bool
+    ensures { result ≡ specs.in_ones k }
+{
+    k == 857679
+        || k == 488
+        || k == 15
+        || k == 471506196
+        || k == 486186260
+        || k == 15813
+        || k == 21231
+        || k == 21252261
+        || k == 212658
+        || k == 206533
+        || k == 19768
+        || k == 20109486
+        || k == 5545236
+        || k == 468421
+        || k == 150636933
+        || k == 6605428
+        || k == 642891204
+        || k == 21243460
+        || k == 217762440
+        || k == 6593160
+        || k == 20243080
+        || k == 20592114312
+        || k == 177447560
+        || k == 14989960
+}
+
+#[total]
+fn in_tens(k: u64) -> bool
+    ensures { result ≡ specs.in_tens k }
+{
+    k == 20654
+        || k == 180541614
+        || k == 695382725
+        || k == 696106226862
+        || k == 222988735662
+        || k == 6751392942
+        || k == 20728911022
+        || k == 21086325052590
+        || k == 181706298542
+        || k == 491175679150
+        || k == 695384729
+        || k == 679791257
+        || k == 6802073
+        || k == 6593177
+        || k == 20243097
+        || k == 20592114329
+        || k == 177447577
+        || k == 479663769
+        || k == 690274693
+        || k == 21150344
+        || k == 184874613384
+        || k == 22252231304
+        || k == 712812776307336
+        || k == 228340465318536
+        || k == 6913426373256
+        || k == 21226404887176
+        || k == 21592396853852808
+        || k == 186067249707656
+        || k == 502963895450248
+        || k == 22786366281352
+        || k == 22275399390856
+}
+
+#[total]
+fn in_joiners(k: u64) -> bool
+    ensures { result ≡ specs.in_joiners k }
+{
+    k == 685
+        || k == 680
+        || k == 178
+        || k == 9309407396
+        || k == 696310662596
+}
+
+#[total]
+fn in_slashes(k: u64) -> bool
+    ensures { result ≡ specs.in_slashes k }
+{
+    k == 20317800
+        || k == 132712
+        || k == 295182510
+}
+
+#[total]
+fn in_months(k: u64) -> bool
+    ensures { result ≡ specs.in_months k }
+{
+    k == 10786342489
+        || k == 211613812313
+        || k == 349593
+        || k == 21080376248498
+        || k == 16228255922
+        || k == 497886333106
+        || k == 142913996978
+        || k == 6306
+        || k == 1554
+        || k == 10926
+        || k == 10924
+        || k == 1703
+        || k == 19632
+        || k == 628244
+        || k == 15476
+        || k == 14838
+        || k == 4259
+}
+
+#[total]
+fn in_loose(k: u64) -> bool
+    ensures { result ≡ specs.in_loose k }
+{
+    k == 13369
+        || k == 13682792
+        || k == 13362
+        || k == 1591596
+        || k == 349637
+        || k == 55826036
+        || k == 10286
+}
+
+#[total]
+fn in_tlds(k: u64) -> bool
+    ensures { result ≡ specs.in_tlds k }
+{
+    k == 3565
+        || k == 14516
+        || k == 15943
+        || k == 5269
+        || k == 7670
+        || k == 303
+        || k == 111
+        || k == 691
+        || k == 683
+        || k == 97
+        || k == 309455
+        || k == 2362
+        || k == 421
+        || k == 41
+        || k == 273724040
+}
+
+#[total]
+fn in_namejoin(k: u64) -> bool
+    ensures { result ≡ specs.in_namejoin k }
+{
+    k == 4596
+        || k == 754408408333893
+        || k == 132712
+        || k == 295182510
+}
+
+#[total]
+fn in_notnames(k: u64) -> bool
+    ensures { result ≡ specs.in_notnames k }
+{
+    k == 691
+        || k == 421
+        || k == 26101
+        || k == 663725
+        || k == 308
+        || k == 8493
+        || k == 8370
+        || k == 409067
+        || k == 21239365
+        || k == 267845
+        || k == 69
+        || k == 307
+        || k == 1605
+        || k == 23603
+        || k == 759365
+        || k == 688
+        || k == 16052
+        || k == 206276
+        || k == 23383348
+        || k == 518399429
+        || k == 24866563717
+        || k == 632453
+        || k == 13391417508
+        || k == 1856814221701
+        || k == 239
+        || k == 7841223
+        || k == 3413099
+        || k == 24627571
+        || k == 769611
+}
+
+#[total]
+fn in_notdomains(k: u64) -> bool
+    ensures { result ≡ specs.in_notdomains k }
+{
+    k == 20741
+        || k == 1
+        || k == 46
+        || k == 663604
+        || k == 663859
+        || k == 441
+        || k == 835250
+        || k == 16050
+        || k == 21239090
+        || k == 638373
+        || k == 1497
+}
+
+const K_AT: u64 = 52;
+
+const K_DOT: u64 = 4596;
+
+const K_AND: u64 = 1476;
+
+const K_OF: u64 = 486;
+
+#[total]
+fn is_mark(b: u8) -> bool
+    ensures { result ≡ specs.is_mark b }
+{
+    is_digit(b) || b == 35
+}
+
+/// Kept by `bare`: letters, digits, `#`, and every byte of a non-ASCII character.
+#[total]
+fn is_word_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_word_byte b }
+{
+    is_digit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b >= 128 || b == 35
+}
+
+#[total]
+fn is_space(b: u8) -> bool
+    ensures { result ≡ specs.is_space b }
+{
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+#[total]
+fn lower(b: u8) -> u8
+    ensures { result ≡ specs.lower b }
+{
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+// ---- one word
+
+/// Where the word starts and ends without the punctuation around it.
+#[total]
+fn bare_bounds(w: &[u8]) -> (usize, usize)
+    ensures order { result.0 ≤ result.1 }
+    ensures bound { result.1 ≤ length w.now }
+    ensures spec { result ≡ specs.bare_bounds w.now }
+{
+    let mut i: usize = 0;
+    let mut lead: usize = 0;
+    let mut end: usize = 0;
+    for &b in w {
+        if is_word_byte(b) {
+            if end == 0 {
+                lead = i;
+            }
+            end = i + 1;
+        }
+        i += 1;
+    }
+    (lead, end)
+}
+
+/// One more letter of a key. 0 and anything from 2^60 up mean "not a list word".
+#[total]
+fn key_step(key: u64, b: u8) -> u64
+    ensures { result ≡ specs.key_step key b }
+{
+    let c = lower(b);
+    if c >= 97 && c <= 122 && key < 36028797018963968 {
+        key * 32 + (c - 96) as u64
+    } else {
+        1152921504606846976
+    }
+}
+
+/// A number for a word made of letters only, the same for either case. 0 for any other word.
+#[total]
+fn word_key(s: &[u8]) -> u64
+    ensures { result ≡ specs.word_key s.now }
+{
+    let mut key: u64 = 0;
+    for &b in s {
+        key = key_step(key, b);
+    }
+    if key < 1152921504606846976 { key } else { 0 }
+}
+
+#[total]
+fn add7(a: usize, b: usize) -> usize
+    ensures { result ≡ specs.add7 a b }
+{
+    if a >= 7 || b >= 7 {
+        7
+    } else if a + b >= 7 {
+        7
+    } else {
+        a + b
+    }
+}
+
+/// "555", "555,010,0199", "(555)010": only digits, `#` and number punctuation. Gives the digits, at most 7.
+#[total]
+fn set_scan(s: &[u8]) -> (bool, usize)
+    ensures { result ≡ specs.set_scan s.now }
+{
+    let mut ok = true;
+    let mut count: usize = 0;
+    let mut st: u8 = 0;
+    for &b in s {
+        if st == 1 {
+            if b == 128 { st = 2; } else { ok = false; st = 0; }
+        } else if st == 2 {
+            if b != 147 && b != 148 { ok = false; }
+            st = 0;
+        } else if is_mark(b) {
+            if count < 7 { count += 1; }
+        } else if b == 32 || b == 45 || b == 46 || b == 47 || b == 40 || b == 41 || b == 44 || b == 95 || b == 58 {
+        } else if b == 226 {
+            st = 1;
+        } else {
+            ok = false;
+        }
+    }
+    (ok && st == 0, count)
+}
+
+/// "5th", "22nd": digits, then exactly one of st, nd, rd, th.
+#[total]
+fn ordinal_scan(s: &[u8]) -> (bool, usize)
+    ensures { result ≡ specs.ordinal_scan s.now }
+{
+    let mut leading = true;
+    let mut digits: usize = 0;
+    let mut n: u8 = 0;
+    let mut x: u8 = 0;
+    let mut y: u8 = 0;
+    for &b in s {
+        if leading && is_digit(b) {
+            if digits < 7 { digits += 1; }
+        } else {
+            leading = false;
+            if n == 0 { x = lower(b); } else if n == 1 { y = lower(b); }
+            if n < 3 { n += 1; }
+        }
+    }
+    let ok = n == 2 && ((x == 115 && y == 116) || (x == 110 && y == 100) || (x == 114 && y == 100) || (x == 116 && y == 104));
+    (ok, digits)
+}
+
+/// What one part between dashes adds: its length if all digits, 1 or 2 for a number word, else nothing (0, false).
+#[total]
+fn part_weight(plen: usize, alld: bool, key: u64) -> (bool, usize)
+    ensures { result ≡ specs.part_weight plen alld key }
+{
+    if plen > 0 && alld {
+        (true, plen)
+    } else if key < 1152921504606846976 && in_ones(key) {
+        (true, 1)
+    } else if key < 1152921504606846976 && in_tens(key) {
+        (true, 2)
+    } else {
+        (false, 0)
+    }
+}
+
+/// "twenty-one", "555-oh-one-two"
+#[total]
+fn parts_weight(s: &[u8]) -> usize
+    ensures { result ≡ specs.parts_weight s.now }
+{
+    let mut total: usize = 0;
+    let mut good = true;
+    let mut plen: usize = 0;
+    let mut alld = true;
+    let mut key: u64 = 0;
+    for &b in s {
+        if b == 45 {
+            let (ok, add) = part_weight(plen, alld, key);
+            if !ok { good = false; }
+            total = add7(total, add);
+            plen = 0;
+            alld = true;
+            key = 0;
+        } else {
+            if plen < 7 { plen += 1; }
+            if !is_mark(b) { alld = false; }
+            key = key_step(key, b);
+        }
+    }
+    let (ok, add) = part_weight(plen, alld, key);
+    if !ok { good = false; }
+    total = add7(total, add);
+    if good { total } else { 0 }
+}
+
+/// The first byte, or `default` if there is none.
+#[total]
+fn first_or(s: &[u8], default: u8) -> u8
+    ensures { result ≡ get_or s.now 0 default }
+{
+    if s.len() == 0 { default } else { s[0] }
+}
+
+/// How many digits a bare word stands for, at most 7. Zero means it isn't a number.
+#[total]
+fn number_weight(s: &[u8]) -> usize
+    ensures { result ≡ specs.number_weight s.now }
+{
+    if is_mark(first_or(s, 0)) {
+        let (all, count) = set_scan(s);
+        if all {
+            return count;
+        }
+        let (ordinal, digits) = ordinal_scan(s);
+        if ordinal {
+            return digits;
+        }
+    }
+    parts_weight(s)
+}
+
+#[total]
+fn has_byte(s: &[u8], x: u8) -> bool
+    ensures { result ≡ specs.has_byte s.now x }
+{
+    let mut found = false;
+    for &b in s {
+        if b == x { found = true; }
+    }
+    found
+}
+
+#[total]
+fn has_mark(s: &[u8]) -> bool
+    ensures { result ≡ specs.has_mark s.now }
+{
+    let mut found = false;
+    for &b in s {
+        if is_mark(b) { found = true; }
+    }
+    found
+}
+
+/// "1/2/90", "01-02-1990": a date by its form alone.
+#[total]
+fn is_date(s: &[u8]) -> bool
+    ensures { result ≡ specs.is_date s.now }
+{
+    let sep: u8 = if has_byte(s, 47) { 47 } else { 45 };
+    let mut ok = true;
+    let mut n: u8 = 0;
+    let mut plen: u8 = 0;
+    for &b in s {
+        if b == sep {
+            if n >= 2 || plen < 1 || plen > 2 { ok = false; }
+            if n < 2 { n += 1; }
+            plen = 0;
+        } else if is_digit(b) {
+            if plen < 5 { plen += 1; }
+        } else {
+            ok = false;
+        }
+    }
+    ok && n == 2 && plen >= 2 && plen <= 4
+}
+
+/// "pat@example": an `@` that is neither first nor last. Only the first `@` counts.
+#[total]
+fn typed_email(w: &[u8]) -> bool
+    ensures { result ≡ specs.typed_email w.now }
+{
+    let mut first = true;
+    let mut seen = false;
+    let mut good = false;
+    let mut after = false;
+    for &b in w {
+        if seen {
+            after = true;
+        } else if b == 64 {
+            seen = true;
+            good = !first;
+        }
+        first = false;
+    }
+    good && after
+}
+
+/// "example.com": the part after the last dot is an ending, and that dot isn't first.
+#[total]
+fn typed_domain(s: &[u8]) -> bool
+    ensures { result ≡ specs.typed_domain s.now }
+{
+    let mut first = true;
+    let mut good = false;
+    let mut key: u64 = 0;
+    for &b in s {
+        if b == 46 {
+            good = !first;
+            key = 0;
+        } else {
+            key = key_step(key, b);
+        }
+        first = false;
+    }
+    good && key < 1152921504606846976 && in_tlds(key)
+}
+
+#[total]
+fn classify(w: &[u8], ws: usize, we: usize) -> Piece
+    ensures { result ≡ specs.classify w.now ws we }
+{
+    if typed_email(w) {
+        return Piece { ws: ws, we: we, kind: EMAIL, weight: 0, key: 0, empty: false, digitish: false, typed: false };
+    }
+    let (lead, end) = bare_bounds(w);
+    let body = &w[lead..end];
+    if is_date(body) {
+        return Piece { ws: ws, we: we, kind: HIDE, weight: 0, key: 0, empty: false, digitish: false, typed: false };
+    }
+    Piece {
+        ws: ws,
+        we: we,
+        kind: KEEP,
+        weight: number_weight(body),
+        key: word_key(body),
+        empty: lead == end,
+        digitish: has_mark(w),
+        typed: typed_domain(body),
+    }
+}
+
+#[total]
+fn split_words(core: &[u8]) -> Vec<Piece>
+    ensures { result ≡ specs.split_words core.now }
+{
+    let mut pieces: Vec<Piece> = Vec::new();
+    let n = core.len();
+    let mut i: usize = 0;
+    let mut ws: usize = 0;
+    let mut inside = false;
+    while i < n {
+        if is_space(core[i]) {
+            if inside {
+                pieces.push(classify(&core[ws..i], ws, i));
+                inside = false;
+            }
+        } else if !inside {
+            ws = i;
+            inside = true;
+        }
+        i += 1;
+    }
+    if inside {
+        pieces.push(classify(&core[ws..n], ws, n));
+    }
+    pieces
+}
+
+// ---- spoken emails
+
+/// Where "dot <ending>" pairs from `from` on stop: the index of the last ending, or 0 with none.
+#[total]
+fn tld_chain(ps: &[Piece], from: usize) -> usize
+    ensures { result ≡ specs.tld_chain ps.now from }
+{
+    let n = ps.len();
+    let mut k = from;
+    let mut end: usize = 0;
+    let mut skip = false;
+    while k < n {
+        let x = ps[k];
+        if skip {
+            skip = false;
+        } else if k + 1 < n && x.key == K_DOT && in_tlds(ps[k + 1].key) {
+            end = k + 1;
+            skip = true;
+        } else {
+            return end;
+        }
+        k += 1;
+    }
+    end
+}
+
+/// The last piece of an email whose "at" is piece `i`, or 0 if there is none. `prev` is the piece before.
+#[total]
+fn email_end(ps: &[Piece], i: usize, prev: Piece) -> usize
+    ensures { result ≡ specs.email_end ps.now i prev }
+{
+    let n = ps.len();
+    if !(i < n && i + 1 < n) {
+        return 0;
+    }
+    if ps[i].key != K_AT || prev.kind != KEEP || in_notnames(prev.key) {
+        return 0;
+    }
+    let d = ps[i + 1];
+    if d.kind != KEEP || d.empty || in_notdomains(d.key) {
+        return 0;
+    }
+    let end = tld_chain(ps, i + 2);
+    if end > 0 {
+        end
+    } else if d.typed {
+        i + 1
+    } else {
+        0
+    }
+}
+
+/// `out` gets the pieces, with each spoken email as one piece. `name` is where the name that ends
+/// at the last piece of `out` starts, "word dot" pairs included, and `before` is that for the piece before it.
+#[total]
+fn spoken_emails(ps: &[Piece]) -> Vec<Piece>
+    ensures { result ≡ specs.spoken_emails ps.now }
+{
+    let n = ps.len();
+    let mut out: Vec<Piece> = Vec::new();
+    let mut i: usize = 0;
+    let mut skip: usize = 0;
+    let blank = Piece { ws: 0, we: 0, kind: EMAIL, weight: 0, key: 0, empty: false, digitish: false, typed: false };
+    let mut last = blank;
+    let mut last2 = blank;
+    let mut name: usize = 0;
+    let mut before: usize = 0;
+    while i < n {
+        let p = ps[i];
+        if skip > 0 {
+            skip -= 1;
+        } else {
+            let end = email_end(ps, i, last);
+            if end > i {
+                out.truncate(name);
+                out.push(blank);
+                skip = end - i;
+                before = name;
+                last = blank;
+                last2 = blank;
+            } else {
+                let start = if in_namejoin(last.key) && last2.kind == KEEP { before } else { out.len() };
+                out.push(p);
+                before = name;
+                name = start;
+                last2 = last;
+                last = p;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+// ---- spoken numbers
+
+#[total]
+fn weight7(p: Piece) -> usize
+    ensures { result ≡ specs.weight7 p }
+{
+    if p.weight > 7 { 7 } else { p.weight }
+}
+
+#[total]
+fn joins(p: Piece) -> bool
+    ensures { result ≡ specs.joins p }
+{
+    p.kind == KEEP && (p.empty || in_joiners(p.key))
+}
+
+/// What follows the number word at `i`: whether the run goes on, whether it does so past one piece
+/// that is no number, and whether that piece is a said slash.
+#[total]
+fn run_next(q: &[Piece], i: usize, digitish: bool) -> (bool, bool, bool)
+    ensures { result ≡ specs.run_next q.now i digitish }
+{
+    let n = q.len();
+    if !(i < n && i + 1 < n) {
+        return (false, false, false);
+    }
+    let y = q[i + 1];
+    if y.weight > 0 {
+        return (true, false, false);
+    }
+    if !(i + 2 < n) {
+        return (false, false, false);
+    }
+    let z = q[i + 2];
+    if !(z.weight > 0) {
+        return (false, false, false);
+    }
+    if in_slashes(y.key) {
+        return (true, true, true);
+    }
+    // "two and three" is one run. "2018 and 2020" is two separate numbers.
+    if y.key == K_AND && !digitish && !z.digitish {
+        return (true, true, false);
+    }
+    if joins(y) {
+        return (true, true, false);
+    }
+    (false, false, false)
+}
+
+/// The run of number words from `start`: where it ends, its digits (at most 7), whether one has a
+/// digit, and how many said slashes (at most 2).
+#[total]
+fn scan_run(q: &[Piece], start: usize) -> (usize, usize, bool, usize)
+    ensures { result ≡ specs.scan_run q.now start }
+{
+    let n = q.len();
+    let mut i = start;
+    let mut total: usize = 0;
+    let mut has_digit = false;
+    let mut slashes: usize = 0;
+    let mut skip = false;
+    while i < n {
+        let x = q[i];
+        if skip {
+            skip = false;
+        } else {
+            total = add7(total, weight7(x));
+            has_digit = has_digit || x.digitish;
+            let (on, past, slash) = run_next(q, i, x.digitish);
+            if !on {
+                return (i + 1, total, has_digit, slashes);
+            }
+            if slash && slashes < 2 {
+                slashes += 1;
+            }
+            skip = past;
+        }
+        i += 1;
+    }
+    (i, total, has_digit, slashes)
+}
+
+/// Whether the run `start..end` is hidden.
+#[total]
+fn decide(q: &[Piece], start: usize, end: usize, total: usize, has_digit: bool, slashes: usize) -> bool
+    ensures { result ≡ specs.decide q.now start end total has_digit slashes }
+{
+    let n = q.len();
+    let mut before_month = false;
+    let mut before_loose = false;
+    if start > 0 && start <= n {
+        before_month = in_months(q[start - 1].key);
+        before_loose = in_loose(q[start - 1].key);
+    }
+    let mut after_month = false;
+    let mut after_loose = false;
+    let mut of_month = false;
+    let mut of_loose = false;
+    if end < n {
+        after_month = in_months(q[end].key);
+        after_loose = in_loose(q[end].key);
+        if end + 1 < n && q[end].key == K_OF {
+            of_month = in_months(q[end + 1].key);
+            of_loose = in_loose(q[end + 1].key);
+        }
+    }
+    let dated = before_month || after_month || of_month || of_loose
+        || (before_loose && (total >= 2 || has_digit))
+        || (after_loose && has_digit);
+    total >= 7 || dated || slashes >= 2
+}
+
+// ---- writing
+
+/// Whether the part from `j` up to the next dash has a digit or a `#`.
+#[total]
+fn part_has_mark(body: &[u8], j: usize) -> bool
+    ensures { result ≡ specs.part_has_mark body.now j }
+{
+    let mut k = j;
+    while k < body.len() {
+        let b = body[k];
+        if b == 45 {
+            return false;
+        }
+        if is_mark(b) {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// The bare word, masked. A part between dashes with a digit or `#` has its digits as `#`, and any
+/// other part becomes one `#`.
+#[total]
+fn hide_body(out: &mut Vec<u8>, body: &[u8])
+    ensures { out.new ≡ specs.hide_from body.now out.old 0 true false body.now }
+{
+    let mut j: usize = 0;
+    let mut fresh = true;
+    let mut masking = false;
+    while j < body.len() {
+        let b = body[j];
+        if fresh {
+            masking = part_has_mark(body, j);
+            if !masking {
+                out.push(35);
+            }
+            fresh = false;
+        }
+        if b == 45 {
+            out.push(45);
+            fresh = true;
+        } else if masking {
+            if is_digit(b) { out.push(35); } else { out.push(b); }
+        }
+        j += 1;
+    }
+    if fresh {
+        out.push(35);
+    }
+}
+
+/// Write a number word masked. Digits become `#` one for one. A spelled number becomes one `#`.
+/// The punctuation around the word stays.
+#[total]
+fn hide(out: &mut Vec<u8>, w: &[u8])
+    ensures { out.new ≡ specs.hide_word out.old w.now }
+{
+    let (lead, end) = bare_bounds(w);
+    append(out, &w[0..lead]);
+    hide_body(out, &w[lead..end]);
+    append(out, &w[end..w.len()]);
+}
+
+#[total]
+fn write_piece(out: &mut Vec<u8>, core: &[u8], p: Piece, hidden: bool)
+    ensures { out.new ≡ specs.write_piece out.old core.now p hidden }
+{
+    if p.kind == EMAIL {
+        out.push(91);
+        out.push(101);
+        out.push(109);
+        out.push(97);
+        out.push(105);
+        out.push(108);
+        out.push(93);
+    } else if p.ws <= p.we && p.we <= core.len() {
+        let w = &core[p.ws..p.we];
+        if p.kind == HIDE || hidden {
+            hide(out, w);
+        } else {
+            append(out, w);
+        }
+    }
+}
+
+#[total]
+fn write_pieces(out: &mut Vec<u8>, core: &[u8], q: &[Piece])
+    ensures { out.new ≡ specs.pieces_from core.now q.now out.old 0 0 false q.now }
+{
+    let n = q.len();
+    let mut i: usize = 0;
+    let mut run_end: usize = 0;
+    let mut hiding = false;
+    while i < n {
+        let p = q[i];
+        if i >= run_end && p.weight > 0 {
+            let (end, total, has_digit, slashes) = scan_run(q, i);
+            hiding = decide(q, i, end, total, has_digit, slashes);
+            run_end = end;
+        }
+        if i > 0 {
+            out.push(32);
+        }
+        write_piece(out, core, p, i < run_end && hiding && p.weight > 0);
+        i += 1;
+    }
+}
+
+/// One line, without its ending. The core rule runs once more over the joined words: one space
+/// between them can bring digits together that a tab kept apart. So the core rule's no-leak
+/// theorem holds for the line that is returned.
+#[total]
+fn spoken_line(text: &[u8]) -> Vec<u8>
+    ensures spec { result ≡ specs.spoken_line text.now }
+    ensures no_leak { specs.NoLeak result }
+{
+    let core = scrub(text);
+    let pieces = split_words(&core);
+    let q = spoken_emails(&pieces);
+    let mut joined: Vec<u8> = Vec::new();
+    write_pieces(&mut joined, &core, &q);
+    scrub(&joined)
+}
+
+#[total]
+fn in_sizes(k: u64) -> bool
+    ensures { result ≡ specs.in_sizes k }
+{
+    k == 9309407396
+        || k == 696310662596
+        || k == 14273619438
+        || k == 2462459374
+}
+
+#[total]
+fn in_sometimes(k: u64) -> bool
+    ensures { result ≡ specs.in_sometimes k }
+{
+    k == 15813
+        || k == 15
+        || k == 488
+        || k == 150636933
+        || k == 690274693
+        || k == 6605428
+        || k == 642891204
+}
+
+/// One of the words said for a single digit: one, o, oh, double, triple.
+#[total]
+fn in_digit_words(k: u64) -> bool
+    ensures { result ≡ specs.in_digit_words k }
+{
+    k == 15813
+        || k == 15
+        || k == 488
+        || k == 150636933
+        || k == 690274693
+}
+
+/// A number word that is always a number: not one of the sometimes-numbers.
+#[total]
+fn firm_key(k: u64) -> bool
+    ensures { result ≡ specs.firm_key k }
+{
+    (in_ones(k) || in_tens(k) || in_sizes(k)) && !in_sometimes(k)
+}
+
+#[total]
+fn month_key(k: u64) -> bool
+    ensures { result ≡ specs.month_key k }
+{
+    in_months(k) || in_loose(k)
+}
+
+// ---- strict mode: every number that is left goes too
+
+/// A word of a scrubbed line, `ws` to `we`. `class` is 0 for no number, 1 for a word that is only
+/// sometimes one ("one", "oh", "second"), 2 for a size ("hundred"), and 3 for a number. `key` is
+/// the key of the bare word.
+#[derive(Clone, Copy)]
+struct Word {
+    ws: usize,
+    we: usize,
+    class: u8,
+    key: u64,
+}
+
+/// How many bytes of `'s` or `’s` (226 128 153 115) the part ends with: 2, 4 or 0.
+#[total]
+fn poss_len(part: &[u8]) -> usize
+    ensures { result ≡ specs.poss_len part.now }
+{
+    let n = part.len();
+    if n >= 2 && part[n - 2] == 39 && part[n - 1] == 115 {
+        2
+    } else if n >= 4 && part[n - 4] == 226 && part[n - 3] == 128 && part[n - 2] == 153 && part[n - 1] == 115 {
+        4
+    } else {
+        0
+    }
+}
+
+/// Where the part that starts at `j` ends: at the next dash, or at the end.
+#[total]
+fn part_end(body: &[u8], j: usize) -> usize
+    ensures { result ≡ specs.part_end body.now j }
+{
+    let mut k = j;
+    while k < body.len() {
+        let b = body[k];
+        if b == 45 {
+            return k;
+        }
+        k += 1;
+    }
+    k
+}
+
+/// The part from `j` to the next dash: 0 if it is no firm number word, 1 if it is one, and 2 if
+/// it is one with `'s` after it.
+#[total]
+fn firm_at(body: &[u8], j: usize) -> u8
+    ensures { result ≡ specs.firm_at body.now j }
+{
+    let e = part_end(body, j);
+    if j <= e && e <= body.len() {
+        let part = &body[j..e];
+        let n = part.len();
+        let p = poss_len(part);
+        if p <= n && firm_key(word_key(&part[0..n - p])) {
+            if p > 0 { 2 } else { 1 }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+/// Whether a part between dashes is a firm number word: "forty-five-year-old", "twelve's".
+#[total]
+fn firm_parts(body: &[u8]) -> bool
+    ensures { result ≡ specs.firm_parts body.now }
+{
+    let mut j: usize = 0;
+    let mut fresh = true;
+    let mut found = false;
+    while j < body.len() {
+        let b = body[j];
+        if fresh {
+            if firm_at(body, j) > 0 {
+                found = true;
+            }
+            fresh = false;
+        }
+        if b == 45 {
+            fresh = true;
+        }
+        j += 1;
+    }
+    found
+}
+
+/// The bare word with each firm number part as `#`, or `#'s`. Any other part stays.
+#[total]
+fn hide_parts_body(out: &mut Vec<u8>, body: &[u8])
+    ensures { out.new ≡ specs.parts_hidden body.now out.old 0 true false body.now }
+{
+    let mut j: usize = 0;
+    let mut fresh = true;
+    let mut skip = false;
+    while j < body.len() {
+        let b = body[j];
+        if fresh {
+            let f = firm_at(body, j);
+            skip = f > 0;
+            if f > 0 {
+                out.push(35);
+            }
+            if f == 2 {
+                out.push(39);
+                out.push(115);
+            }
+            fresh = false;
+        }
+        if b == 45 {
+            out.push(45);
+            fresh = true;
+        } else if !skip {
+            out.push(b);
+        }
+        j += 1;
+    }
+}
+
+/// Write a word with its firm number parts masked: "forty-five-year-old" becomes "#-#-year-old".
+#[total]
+fn hide_parts(out: &mut Vec<u8>, w: &[u8])
+    ensures { out.new ≡ specs.hide_parts out.old w.now }
+{
+    let (lead, end) = bare_bounds(w);
+    append(out, &w[0..lead]);
+    hide_parts_body(out, &w[lead..end]);
+    append(out, &w[end..w.len()]);
+}
+
+#[total]
+fn has_digit(s: &[u8]) -> bool
+    ensures { result ≡ specs.has_digit s.now }
+{
+    let mut found = false;
+    for &b in s {
+        if is_digit(b) { found = true; }
+    }
+    found
+}
+
+#[total]
+fn class_of(w: &[u8]) -> u8
+    ensures { result ≡ specs.class_of w.now }
+{
+    if has_mark(w) {
+        return 3;
+    }
+    let (lead, end) = bare_bounds(w);
+    let body = &w[lead..end];
+    let key = word_key(body);
+    if in_sizes(key) {
+        2
+    } else if in_sometimes(key) {
+        1
+    } else if number_weight(body) > 0 || firm_parts(body) {
+        3
+    } else {
+        0
+    }
+}
+
+/// The key of the bare word.
+#[total]
+fn bare_key(w: &[u8]) -> u64
+    ensures { result ≡ specs.word_key (specs.bare w.now) }
+{
+    let (lead, end) = bare_bounds(w);
+    word_key(&w[lead..end])
+}
+
+/// The words between single spaces. Two spaces in a row have an empty word between them.
+#[total]
+fn strict_words(line: &[u8]) -> Vec<Word>
+    ensures { result ≡ specs.strict_words line.now }
+{
+    let mut words: Vec<Word> = Vec::new();
+    let n = line.len();
+    let mut i: usize = 0;
+    let mut ws: usize = 0;
+    while i < n {
+        if line[i] == 32 {
+            words.push(Word { ws: ws, we: i, class: class_of(&line[ws..i]), key: bare_key(&line[ws..i]) });
+            ws = i + 1;
+        }
+        i += 1;
+    }
+    words.push(Word { ws: ws, we: n, class: class_of(&line[ws..n]), key: bare_key(&line[ws..n]) });
+    words
+}
+
+/// The run of number-like words from `start`: where it ends, and whether what is in it makes all
+/// of it a number. That is a number for sure, or a sometimes-number and a size, or two words for
+/// a single digit ("oh one").
+#[total]
+fn class_run(words: &[Word], start: usize) -> (usize, bool)
+    ensures { result ≡ specs.class_run words.now start }
+{
+    let n = words.len();
+    let mut i = start;
+    let mut sure = false;
+    let mut maybe = false;
+    let mut size = false;
+    let mut digits: u8 = 0;
+    while i < n {
+        let word = words[i];
+        if word.class == 0 {
+            return (i, sure || (maybe && size) || digits >= 2);
+        }
+        if in_digit_words(word.key) && digits < 2 {
+            digits += 1;
+        }
+        if word.class == 1 {
+            maybe = true;
+        } else if word.class == 2 {
+            size = true;
+        } else {
+            sure = true;
+        }
+        i += 1;
+    }
+    (i, sure || (maybe && size) || digits >= 2)
+}
+
+/// Whether the run `start..end` is beside a month, or before "of" and a month: "may second",
+/// "the first of june".
+#[total]
+fn dated(words: &[Word], start: usize, end: usize) -> bool
+    ensures { result ≡ specs.dated words.now start end }
+{
+    let n = words.len();
+    let mut before = false;
+    if start > 0 && start <= n {
+        before = month_key(words[start - 1].key);
+    }
+    let mut after = false;
+    let mut of_month = false;
+    if end < n {
+        after = month_key(words[end].key);
+        if end + 1 < n && words[end].key == K_OF {
+            of_month = month_key(words[end + 1].key);
+        }
+    }
+    before || after || of_month
+}
+
+/// A word with a digit has each digit as `#`. A number word without one is masked if it is a number
+/// for sure, or if `all`: all of it, or just its firm number parts if the whole is no number.
+/// Any other word stays.
+#[total]
+fn strict_word(out: &mut Vec<u8>, line: &[u8], word: Word, all: bool)
+    ensures { out.new ≡ specs.strict_word out.old line.now word all }
+{
+    if word.ws <= word.we && word.we <= line.len() {
+        let w = &line[word.ws..word.we];
+        if word.class == 0 {
+            append(out, w);
+        } else if has_digit(w) {
+            emit(out, w, true);
+        } else if has_byte(w, 35) || !(all || word.class == 3) {
+            append(out, w);
+        } else {
+            let (lead, end) = bare_bounds(w);
+            if number_weight(&w[lead..end]) == 0 {
+                hide_parts(out, w);
+            } else {
+                hide(out, w);
+            }
+        }
+    }
+}
+
+/// A line that `spoken_line` wrote, with every number that is left masked too.
+#[total]
+fn strict_line(out: &mut Vec<u8>, line: &[u8])
+    ensures { out.new ≡ specs.strict_line out.old line.now }
+{
+    let words = strict_words(line);
+    let n = words.len();
+    let mut i: usize = 0;
+    let mut run_end: usize = 0;
+    let mut all = false;
+    while i < n {
+        let word = words[i];
+        if i >= run_end && word.class > 0 {
+            let (end, inner) = class_run(&words, i);
+            let beside_month = dated(&words, i, end);
+            all = inner || beside_month;
+            run_end = end;
+        }
+        if i > 0 {
+            out.push(32);
+        }
+        strict_word(out, line, word, i < run_end && all);
+        i += 1;
+    }
+}
+
+// ---- training mode: every word that is not everyday English goes too
+
+/// The keys of the everyday words, in rising order: words.txt and the KEEP list of the Rust crate.
+/// gen_table.py writes it. proofs/Training.antt proves the order.
+const EVERYDAY: [u128; 8383] = [
+    1, 9, 45, 46, 52, 69,
+    89, 143, 146, 239, 261, 265,
+    294, 302, 307, 308, 421, 434,
+    435, 441, 463, 486, 488, 491,
+    494, 498, 525, 623, 655, 662,
+    680, 685, 688, 691, 741, 1057,
+    1091, 1107, 1109, 1123, 1133, 1140,
+    1156, 1171, 1253, 1263, 1316, 1325,
+    1330, 1377, 1409, 1420, 1428, 1444,
+    1456, 1476, 1492, 1497, 1516, 1545,
+    1552, 1554, 1556, 1603, 1605, 1607,
+    1613, 1620, 1643, 1646, 1665, 1669,
+    1673, 1677, 1700, 1703, 1715, 1735,
+    1829, 2084, 2087, 2098, 2115, 2131,
+    2212, 2228, 2340, 2343, 2350, 2351,
+    2356, 2362, 2487, 2531, 2542, 2548,
+    2552, 2553, 2625, 2726, 2727, 2739,
+    2740, 2745, 2853, 3106, 3118, 3120,
+    3122, 3124, 3155, 3172, 3219, 3220,
+    3247, 3252, 3282, 3305, 3375, 3378,
+    3507, 3534, 3565, 3568, 3575, 3605,
+    3661, 3673, 3699, 3700, 3760, 3764,
+    3795, 4132, 4147, 4148, 4153, 4242,
+    4259, 4262, 4269, 4388, 4389, 4391,
+    4397, 4400, 4402, 4403, 4406, 4409,
+    4545, 4563, 4579, 4580, 4583, 4595,
+    4596, 4617, 4697, 4707, 4716, 4755,
+    4773, 4777, 4783, 4804, 5170, 5172,
+    5173, 5231, 5267, 5268, 5351, 5570,
+    5572, 5588, 5619, 5633, 5697, 5712,
+    5748, 5763, 5810, 5904, 5908, 5925,
+    6190, 6193, 6194, 6196, 6200, 6217,
+    6243, 6273, 6306, 6308, 6309, 6327,
+    6439, 6452, 6456, 6549, 6553, 6631,
+    6639, 6642, 6729, 6800, 6830, 6834,
+    6884, 7216, 7219, 7233, 7248, 7267,
+    7312, 7340, 7341, 7343, 7348, 7450,
+    7462, 7463, 7475, 7587, 7604, 7637,
+    7668, 7692, 7699, 7789, 7796, 7819,
+    7854, 7865, 7981, 8228, 8243, 8244,
+    8370, 8377, 8493, 8496, 8499, 8500,
+    8502, 8686, 8688, 8692, 8695, 8787,
+    8953, 9293, 9317, 9329, 9332, 9363,
+    9513, 9612, 9639, 9667, 9668, 9670,
+    9675, 9678, 9683, 9684, 9747, 9795,
+    9811, 9839, 9840, 9844, 9875, 10285,
+    10290, 10420, 10722, 10759, 10924, 10947,
+    11397, 11449, 11556, 12322, 12336, 12339,
+    12343, 12371, 12388, 12452, 12455, 12468,
+    12469, 12580, 12581, 12592, 12596, 12675,
+    12688, 12771, 12775, 12780, 12787, 12788,
+    12791, 12932, 13348, 13353, 13358, 13360,
+    13369, 13377, 13476, 13485, 13486, 13492,
+    13594, 13604, 13620, 13624, 13698, 13715,
+    13796, 13805, 13806, 13831, 13832, 13907,
+    13927, 13934, 13974, 13988, 13991, 14390,
+    14401, 14403, 14499, 14516, 14519, 14540,
+    14604, 14611, 14830, 14834, 14836, 14838,
+    14839, 14967, 15028, 15139, 15434, 15476,
+    15492, 15533, 15558, 15660, 15748, 15813,
+    15827, 15855, 15892, 15943, 16050, 16052,
+    16110, 16419, 16420, 16428, 16441, 16489,
+    16499, 16500, 16513, 16518, 16532, 16549,
+    16562, 16564, 16624, 16644, 16656, 16675,
+    16677, 16679, 16686, 16692, 16696, 16771,
+    16803, 16868, 16880, 16882, 16883, 16884,
+    16899, 16909, 16965, 16975, 17001, 17008,
+    17012, 17043, 17049, 17058, 17076, 17091,
+    17796, 18073, 18085, 18089, 18484, 18487,
+    18529, 18595, 18598, 18608, 18611, 18614,
+    18627, 18724, 18733, 18735, 18881, 18925,
+    18935, 18951, 18957, 19024, 19059, 19111,
+    19118, 19502, 19503, 19504, 19507, 19508,
+    19511, 19513, 19561, 19617, 19619, 19621,
+    19630, 19631, 19632, 19633, 19634, 19636,
+    19717, 19747, 19749, 19758, 19760, 19762,
+    19764, 19768, 19817, 19829, 19833, 19891,
+    19937, 19939, 19950, 19960, 19969, 19993,
+    20012, 20035, 20041, 20076, 20100, 20101,
+    20114, 20130, 20141, 20142, 20146, 20275,
+    20514, 20519, 20528, 20530, 20536, 20545,
+    20592, 20641, 20645, 20652, 20654, 20664,
+    20692, 20720, 20741, 20757, 20761, 20773,
+    20780, 20782, 20784, 20912, 20965, 20974,
+    20975, 20976, 20985, 21081, 21154, 21157,
+    21203, 21231, 21956, 22019, 22035, 22092,
+    22103, 22113, 22114, 22115, 22116, 22117,
+    22130, 22147, 22578, 22580, 22642, 22803,
+    22817, 22820, 22825, 22832, 23020, 23054,
+    23596, 23602, 23603, 23606, 23608, 23609,
+    23714, 23716, 23732, 23823, 23833, 23854,
+    23969, 24046, 24055, 24207, 24311, 25004,
+    25761, 25774, 25776, 25779, 25780, 26101,
+    26195, 26798, 26928, 27119, 27309, 27315,
+    35205, 36018, 36132, 36293, 36421, 36499,
+    37011, 37124, 37484, 40100, 40115, 42131,
+    42419, 45556, 45679, 47753, 50849, 51234,
+    51361, 51635, 51641, 51859, 52526, 52595,
+    52915, 53741, 54740, 54927, 56377, 57651,
+    66629, 66649, 66667, 66803, 66948, 66956,
+    67012, 67019, 67141, 67150, 67155, 67173,
+    67187, 70701, 70702, 70706, 70708, 70803,
+    70822, 70830, 70834, 71060, 71124, 71130,
+    71284, 71297, 74803, 74899, 75109, 75204,
+    75244, 75251, 75332, 75397, 75411, 77864,
+    78311, 78327, 78501, 78532, 80948, 81049,
+    81284, 81300, 81314, 81348, 81349, 81387,
+    81388, 81389, 81396, 81486, 81523, 81544,
+    81644, 81715, 87283, 87435, 87630, 87673,
+    87859, 91781, 99525, 99557, 99685, 99724,
+    99725, 99749, 99763, 99796, 99859, 99906,
+    99908, 99909, 99923, 99924, 99941, 99944,
+    99956, 99987, 100037, 102849, 103820, 103892,
+    106548, 106662, 107567, 108185, 110638, 110896,
+    111266, 112820, 113708, 113716, 113797, 113966,
+    114052, 114085, 114093, 114096, 114118, 114131,
+    114156, 114201, 114245, 114254, 114256, 114292,
+    114373, 116919, 117232, 119372, 119877, 120212,
+    120339, 120389, 120453, 120467, 132563, 132683,
+    132737, 132741, 132915, 136228, 136230, 136236,
+    136242, 136276, 136299, 136368, 136623, 136665,
+    136724, 136811, 140332, 140389, 140452, 140467,
+    140468, 140486, 140884, 140899, 140904, 140907,
+    140916, 140997, 141016, 146539, 146547, 146611,
+    146675, 146853, 146885, 146900, 146925, 146930,
+    147045, 147182, 149543, 149559, 150000, 150183,
+    150189, 152620, 152683, 152709, 152994, 153008,
+    153204, 153241, 153747, 164968, 165454, 165459,
+    165477, 165492, 165497, 165945, 167183, 168165,
+    168244, 171251, 176741, 178323, 180515, 183822,
+    185935, 186412, 186542, 186546, 186668, 188461,
+    188579, 188724, 188943, 189604, 189619, 197733,
+    197748, 197932, 197938, 197989, 198028, 198053,
+    198099, 198195, 198213, 198221, 198260, 198277,
+    201778, 201780, 201892, 201900, 201907, 201908,
+    202124, 202132, 202214, 206153, 206213, 206220,
+    206221, 206276, 206277, 206405, 206413, 206440,
+    206452, 206483, 206533, 208935, 208948, 209080,
+    209200, 209399, 209592, 210305, 212013, 212356,
+    212363, 212436, 212452, 212460, 212468, 212555,
+    212557, 212623, 212652, 212658, 215205, 215527,
+    215533, 218284, 218508, 218564, 230702, 230821,
+    230931, 231045, 231109, 234546, 234667, 235155,
+    238804, 239180, 239301, 241700, 242167, 242760,
+    244780, 244883, 244915, 245124, 245126, 245189,
+    245220, 247842, 247844, 247859, 247991, 248100,
+    248112, 248311, 250925, 251270, 251347, 251477,
+    251699, 256304, 263275, 263474, 263558, 263567,
+    263620, 263623, 263748, 263757, 263784, 263813,
+    263827, 263877, 266902, 267300, 267314, 267316,
+    267436, 267652, 267664, 267845, 267855, 271493,
+    271592, 271828, 271941, 271988, 272019, 277892,
+    277893, 277913, 277925, 277988, 278021, 278094,
+    278132, 278194, 280742, 283052, 283280, 283877,
+    284103, 284244, 298478, 299169, 299397, 299500,
+    300197, 309352, 309356, 309455, 309715, 309900,
+    309903, 311009, 311345, 311780, 313393, 313838,
+    314446, 314990, 315565, 329004, 329409, 329562,
+    332976, 333459, 343123, 343342, 343397, 344231,
+    349593, 349616, 349643, 349785, 349812, 365744,
+    366031, 366100, 366387, 369771, 369811, 370060,
+    370116, 370291, 370323, 374949, 374967, 375092,
+    375287, 394323, 394341, 394347, 394393, 394532,
+    394597, 394672, 394692, 394739, 394868, 394885,
+    394990, 394995, 395097, 398372, 398374, 398382,
+    398548, 398579, 398803, 398963, 398995, 402515,
+    402611, 402629, 402644, 402789, 402853, 402885,
+    402891, 402963, 403060, 403077, 403141, 408612,
+    408622, 408683, 408815, 408819, 409029, 409031,
+    409067, 409072, 409189, 409203, 409204, 409235,
+    409252, 409285, 409331, 414827, 415175, 427141,
+    427308, 427310, 427365, 427397, 427481, 427539,
+    427627, 427635, 427653, 427656, 427667, 427689,
+    431148, 431150, 431156, 431251, 431284, 431329,
+    431535, 431571, 431572, 431573, 431685, 431720,
+    431731, 431752, 435301, 435337, 435588, 435589,
+    435595, 435621, 435652, 435653, 435657, 435667,
+    435668, 435811, 435827, 441477, 441491, 441732,
+    441779, 441807, 441828, 441838, 441925, 441972,
+    442053, 442535, 444865, 445733, 447592, 448116,
+    448325, 452232, 460076, 460197, 460239, 460385,
+    460431, 460505, 461857, 463922, 463979, 464036,
+    464366, 464500, 464627, 464660, 468069, 468421,
+    474245, 474565, 474606, 474629, 474725, 474757,
+    479843, 480613, 480652, 480915, 494979, 495763,
+    496740, 500015, 501139, 502841, 505957, 506035,
+    506265, 506511, 507411, 508078, 509996, 513619,
+    514092, 514222, 514226, 515539, 525419, 525459,
+    525541, 525604, 525614, 525618, 525701, 525709,
+    525889, 525908, 525939, 525940, 525960, 526131,
+    528435, 529451, 529459, 529586, 529875, 530067,
+    533299, 533611, 533619, 533900, 533963, 533971,
+    534021, 536622, 536633, 537076, 537255, 537267,
+    537892, 539821, 539828, 540037, 540044, 540047,
+    540057, 540100, 540140, 540146, 540235, 540261,
+    540276, 540338, 542777, 542896, 542902, 543032,
+    543203, 543220, 545380, 545875, 546188, 546224,
+    546251, 546373, 546408, 546451, 578596, 578868,
+    578874, 590949, 590955, 591077, 591140, 591148,
+    591150, 591307, 591429, 591493, 591507, 591667,
+    594980, 594988, 594994, 595110, 595353, 595412,
+    595572, 599173, 599495, 599557, 599653, 599659,
+    605220, 605291, 605573, 605580, 605670, 605677,
+    605684, 605701, 605939, 611571, 611717, 611795,
+    623813, 623908, 623916, 623973, 624005, 624020,
+    624037, 624068, 624083, 624325, 624435, 625710,
+    626281, 627756, 627763, 627764, 627876, 627883,
+    627885, 627886, 627891, 627937, 628102, 628108,
+    628137, 628164, 628180, 628244, 628371, 630948,
+    631088, 631269, 631280, 631284, 631287, 631476,
+    631915, 631941, 632046, 632203, 632263, 632267,
+    632453, 632645, 634158, 634160, 635181, 635184,
+    635380, 635383, 636560, 636976, 638000, 638145,
+    638164, 638252, 638340, 638341, 638351, 638369,
+    638373, 638407, 638419, 638425, 638446, 638548,
+    638636, 638640, 639021, 639022, 639027, 639139,
+    639278, 639476, 643122, 643124, 643129, 643245,
+    643248, 643568, 643748, 644200, 644404, 644677,
+    644678, 644709, 646192, 646445, 648643, 656467,
+    656627, 656684, 656741, 656773, 656779, 656780,
+    656843, 656901, 657003, 657161, 660525, 660530,
+    660584, 660654, 660876, 660932, 660948, 661069,
+    661108, 661268, 663598, 663604, 663717, 663725,
+    663726, 663737, 663854, 663859, 664053, 664149,
+    664243, 664709, 664740, 664754, 664755, 664965,
+    664972, 664997, 665049, 665070, 665107, 665157,
+    671108, 671116, 671173, 671187, 671211, 671212,
+    671251, 671410, 671470, 671539, 673840, 673849,
+    673957, 673963, 673967, 674093, 674095, 674096,
+    674469, 676933, 677317, 677454, 679214, 681477,
+    695705, 702607, 702772, 702774, 702776, 703119,
+    705006, 706789, 706963, 707713, 707748, 707762,
+    707763, 707827, 708115, 708648, 722437, 722521,
+    722548, 726617, 730213, 730259, 730295, 730721,
+    736548, 736560, 736660, 736901, 754917, 754996,
+    755045, 755083, 755084, 755156, 755277, 755283,
+    755304, 755397, 755507, 758827, 758834, 758948,
+    758955, 759180, 759252, 759365, 759412, 761908,
+    762030, 762349, 763013, 763077, 763081, 763241,
+    763268, 763276, 763332, 763333, 763335, 763347,
+    763461, 763493, 763496, 763528, 769516, 769604,
+    769611, 769613, 769614, 772144, 788984, 820804,
+    820814, 824360, 824370, 834785, 835250, 857679,
+    861635, 867781, 867821, 867845, 1130164, 1130181,
+    1136229, 1156243, 1165491, 1167858, 1169029, 1183908,
+    1193262, 1193268, 1195077, 1195540, 1201556, 1233345,
+    1265842, 1279278, 1283540, 1287623, 1296549, 1315876,
+    1356964, 1443405, 1444525, 1447508, 1451059, 1451182,
+    1451246, 1451365, 1451717, 1454583, 1454585, 1457605,
+    1457607, 1458433, 1462450, 1484239, 1490375, 1514674,
+    1514885, 1515097, 1516965, 1521848, 1574484, 1587491,
+    1589637, 1589657, 1643571, 1643969, 1646245, 1648229,
+    1651876, 1652210, 1656889, 1659969, 1674537, 1680430,
+    1680517, 1682596, 1690804, 1741103, 1741108, 1757683,
+    1785124, 1803844, 1803845, 1809068, 2132147, 2134245,
+    2134425, 2144403, 2144627, 2149540, 2149555, 2149667,
+    2149678, 2149683, 2150504, 2150675, 2262163, 2262483,
+    2262611, 2262644, 2262675, 2268206, 2268462, 2268846,
+    2270663, 2273689, 2273783, 2273939, 2275432, 2403507,
+    2404755, 2406639, 2410643, 2411144, 2491525, 2491813,
+    2491851, 2492020, 2495940, 2496115, 2500036, 2500043,
+    2505835, 2505971, 2506180, 2506212, 2512051, 2590276,
+    2590355, 2603155, 2603187, 2603699, 2604403, 2604660,
+    2604691, 2604697, 2607268, 2610628, 2613412, 2613427,
+    2688302, 2688357, 2688452, 2688709, 2692132, 2692139,
+    2692260, 2696299, 2696325, 2696358, 2696647, 2702372,
+    2702693, 2709096, 2794884, 2794900, 2799720, 2804340,
+    2804915, 2806419, 2811058, 2937011, 3180846, 3180933,
+    3181829, 3189939, 3191187, 3192339, 3192876, 3197075,
+    3197167, 3197529, 3198131, 3198255, 3199080, 3200613,
+    3322259, 3324563, 3409198, 3409202, 3409395, 3409485,
+    3409492, 3413040, 3413044, 3413099, 3413619, 3413620,
+    3417254, 3417476, 3417477, 3417619, 3423538, 3423845,
+    3448257, 3461284, 3463459, 3463468, 3540269, 3540595,
+    3544110, 3544114, 3544651, 3548267, 3548358, 3548578,
+    3548691, 3554411, 3554757, 3554917, 3554952, 3554980,
+    3560531, 3638376, 3641523, 3646931, 3650034, 3650639,
+    3650739, 3650851, 3651727, 3651823, 3652212, 3653689,
+    3656211, 3657363, 3659140, 3659220, 3659348, 3659954,
+    3736683, 3736788, 3737107, 3737192, 3737433, 3740717,
+    3740843, 3741300, 3745189, 3751443, 3751539, 3751652,
+    3751662, 3757189, 3836195, 3852997, 3967154, 3968389,
+    4002920, 4231321, 4236697, 4236889, 4241509, 4247716,
+    4247731, 4359571, 4359572, 4359816, 4360871, 4360884,
+    4361714, 4370489, 4373093, 4375028, 4375176, 4379128,
+    4380844, 4380972, 4490841, 4492645, 4495571, 4496692,
+    4508313, 4508783, 4508787, 4509043, 4695495, 4698515,
+    4700658, 4701779, 4707412, 4712622, 4785364, 4785454,
+    4785569, 4785902, 4785907, 4789293, 4789875, 4793508,
+    4793740, 4793803, 4794053, 4800019, 4800197, 4805875,
+    4806067, 4806091, 4809906, 5023175, 5294489, 5294728,
+    5324267, 5381299, 5498388, 5545236, 5641332, 5645957,
+    5670003, 5670188, 5685913, 5705892, 5706022, 5707193,
+    5712377, 5722290, 5722713, 5787118, 5821484, 5851634,
+    5884985, 5949939, 5969364, 5969497, 6030452, 6030771,
+    6032556, 6039156, 6050369, 6327460, 6327475, 6327955,
+    6333843, 6334041, 6337125, 6342835, 6343091, 6344748,
+    6345369, 6346132, 6347250, 6456915, 6460563, 6460819,
+    6469733, 6474329, 6478002, 6479026, 6588594, 6588997,
+    6591876, 6593160, 6593177, 6593812, 6598820, 6598835,
+    6599077, 6599091, 6600748, 6600851, 6604964, 6604979,
+    6605235, 6605428, 6611108, 6611123, 6685939, 6686117,
+    6686312, 6689972, 6690408, 6700084, 6700516, 6700530,
+    6700722, 6700787, 6706468, 6706792, 6710450, 6786092,
+    6786739, 6795635, 6797971, 6798483, 6801509, 6801637,
+    6801843, 6802056, 6802073, 6802093, 6803955, 6804932,
+    6882725, 6882980, 6887016, 6897108, 6903092, 6992281,
+    6994067, 6994297, 6994393, 7007065, 7382483, 7386291,
+    7386529, 7394533, 7518387, 7518789, 7603649, 7618164,
+    7636436, 7641747, 7653779, 7657646, 7657651, 7734899,
+    7748677, 7814565, 7832979, 7841223, 7846337, 7847059,
+    7852673, 7931013, 7931182, 7931315, 7931332, 7931400,
+    7931507, 7931589, 7935028, 7935147, 7939468, 7945904,
+    7945966, 7945971, 8029764, 8033907, 8033908, 8037509,
+    8431193, 8431241, 8435859, 8435865, 8438297, 8553619,
+    8554052, 8554068, 8554201, 8565135, 8565267, 8566885,
+    8570963, 8690963, 8698515, 8702116, 8882265, 8892563,
+    8892595, 8893619, 8894593, 8894649, 8896676, 8896691,
+    8899173, 8900243, 8900780, 8902227, 8902245, 8904335,
+    9090094, 9090546, 9551315, 9569551, 9573420, 9573427,
+    9864421, 9898488, 9900216, 9900325, 9910450, 9913012,
+    9916588, 9916594, 9917007, 10028585, 10072109, 10079909,
+    10093977, 10098099, 10534958, 10651091, 10986963, 10986964,
+    10988723, 11178213, 11183205, 11585953, 11703827, 11841939,
+    11843713, 11843731, 12002501, 12008555, 12009198, 12009203,
+    12029995, 12044449, 12617900, 12618226, 12627123, 12629523,
+    12630163, 12630195, 12630369, 12634341, 12635314, 12636338,
+    12636344, 12637416, 12641458, 12747923, 12748366, 12748389,
+    12748404, 12748485, 12753964, 12760558, 12769452, 12772019,
+    12885268, 12889252, 12889267, 12891444, 12892324, 12892339,
+    12892531, 12892856, 12893651, 12897939, 12900516, 12900530,
+    12900531, 13075603, 13075923, 13076569, 13077548, 13077875,
+    13081891, 13081902, 13082099, 13090163, 13090323, 13090405,
+    13097124, 13097138, 13097139, 13098162, 13274489, 13285480,
+    13405683, 13411783, 13420835, 13667919, 13671715, 13673875,
+    13673925, 13674994, 13675698, 13675699, 13676723, 13677185,
+    13677647, 13678817, 13681029, 13682792, 13682825, 13683059,
+    13684840, 13689925, 13691009, 13796755, 13796819, 13796820,
+    13799468, 13799713, 13801107, 13810355, 13813989, 13814068,
+    13815852, 13815986, 13930063, 13933844, 13938867, 13940883,
+    13941234, 13941427, 13951140, 13951154, 14127276, 14127277,
+    14127283, 14137529, 14137992, 14141484, 14143660, 14143986,
+    14145125, 14145160, 14145700, 14145715, 14145829, 14161139,
+    14261540, 14332553, 14339363, 14470700, 14722451, 14724260,
+    14726308, 14726323, 14732953, 14849171, 14860332, 14863045,
+    14866610, 14867634, 14867865, 14980197, 14982322, 14982420,
+    14986734, 15175859, 15181413, 15183137, 15190664, 15192228,
+    15192243, 15192645, 15194284, 15387237, 15512046, 15781171,
+    15830706, 15832110, 15931570, 15945902, 16126130, 16159969,
+    16197102, 16258515, 16258625, 16320820, 16322738, 16325678,
+    16392370, 16424212, 16437426, 16496804, 16496818, 16524421,
+    16596421, 16813427, 16817331, 16819668, 16819795, 16824492,
+    16824611, 16824979, 16826546, 16827041, 16829075, 16829081,
+    16830081, 16830085, 16830568, 16830739, 16830767, 16834860,
+    16942181, 17040997, 17055173, 17055375, 17055810, 17073615,
+    17075571, 17077349, 17084819, 17084916, 17088691, 17092712,
+    17096876, 17099585, 17171557, 17171758, 17171909, 17171923,
+    17171924, 17172101, 17172275, 17186451, 17274291, 17278420,
+    17280178, 17281074, 17281427, 17284499, 17287827, 17288851,
+    17290692, 17292466, 17372787, 17376389, 17376677, 17376724,
+    17376754, 17377093, 17382469, 17382831, 17382886, 17383076,
+    17383109, 17383193, 17478245, 17479187, 17479784, 17482265,
+    17484389, 17879090, 18519214, 18519641, 18519668, 18519717,
+    18523243, 18523316, 18523540, 18523781, 18529925, 18910387,
+    18910579, 18911282, 18911535, 18916965, 18919833, 18921576,
+    18921701, 18921843, 18923812, 18927780, 18927795, 18927919,
+    19039336, 19039379, 19039385, 19039629, 19044530, 19046434,
+    19050552, 19050553, 19051832, 19052727, 19055001, 19057844,
+    19059279, 19152005, 19173555, 19176724, 19183859, 19189107,
+    19367059, 19368436, 19369331, 19378355, 19378579, 19381683,
+    19381907, 19385523, 19387624, 19387844, 19388037, 19391532,
+    19574948, 19574963, 19580972, 19962034, 19963053, 19968036,
+    19968179, 19968494, 19969505, 19970863, 19976494, 19977317,
+    19977353, 19978404, 19978418, 19978419, 19998836, 20022661,
+    20022873, 20026821, 20037104, 20037125, 20037189, 20037300,
+    20039863, 20042817, 20088467, 20092051, 20092275, 20092339,
+    20099475, 20101267, 20101733, 20105901, 20105925, 20107952,
+    20109486, 20186245, 20186324, 20186469, 20186508, 20186533,
+    20186629, 20186693, 20186699, 20186704, 20190384, 20190386,
+    20190388, 20190598, 20190604, 20194516, 20194757, 20194835,
+    20194900, 20200555, 20200627, 20200948, 20200979, 20201029,
+    20201044, 20201107, 20201198, 20201203, 20222131, 20225300,
+    20225441, 20225491, 20230553, 20232293, 20238515, 20243080,
+    20244644, 20244659, 20293004, 20293075, 20293204, 20309509,
+    20317893, 20321456, 20325509, 20332037, 20332179, 20350348,
+    20350548, 20354444, 20358533, 20364645, 20383077, 20416690,
+    20417907, 20426802, 20427044, 20427461, 20429043, 20429091,
+    20433497, 20433555, 20436371, 20436420, 20436616, 20448357,
+    20448715, 20448835, 20448837, 20452395, 20452467, 20452516,
+    20452748, 20452804, 20452820, 20452941, 20456549, 20456627,
+    20456901, 20459828, 20462949, 20463188, 20463251, 20465721,
+    20501540, 20579435, 20579526, 20579557, 20579685, 20579760,
+    20579780, 20579923, 20579924, 20579973, 20579987, 20580147,
+    20583468, 20583469, 20583596, 20583955, 20587627, 20587916,
+    20593771, 20594148, 20594195, 20594245, 20594253, 20594265,
+    20596784, 20597040, 20599915, 20599961, 20600006, 20604293,
+    20618290, 20620933, 20620947, 20627634, 20629733, 20681908,
+    20686279, 20686451, 20692548, 20760865, 21006725, 21012965,
+    21015726, 21015731, 21016755, 21016947, 21017900, 21018995,
+    21024115, 21024389, 21029043, 21136488, 21136819, 21136979,
+    21140947, 21141128, 21148051, 21154227, 21155475, 21159987,
+    21160595, 21235147, 21235347, 21238996, 21239090, 21239205,
+    21239365, 21239397, 21242987, 21243335, 21243339, 21243460,
+    21249637, 21252261, 21252599, 21255586, 21273778, 21273876,
+    21278899, 21279922, 21279923, 21282259, 21285028, 21285043,
+    21287301, 21467193, 21474478, 21477554, 21477555, 21478803,
+    21479048, 21479715, 21483564, 21484648, 21484776, 21486770,
+    21487059, 21487907, 21562475, 21562484, 21562501, 21562668,
+    21562670, 21562835, 21562984, 21566516, 21566643, 21566916,
+    21570604, 21570629, 21570667, 21570724, 21570739, 21571091,
+    21582955, 21583257, 21583307, 21583476, 21583496, 21661875,
+    21673458, 21674162, 21674163, 21678159, 21678547, 21734501,
+    21734761, 21734867, 21735028, 21807283, 22434369, 22482309,
+    22483122, 22488558, 22488723, 22488729, 22499628, 22560946,
+    22564020, 22612014, 22643941, 22648403, 22652359, 22664236,
+    22685075, 23114020, 23114405, 23114437, 23123348, 23247525,
+    23251557, 23367855, 23369459, 23378732, 23382060, 23382707,
+    23383348, 23384108, 23563308, 23569509, 23573199, 23580836,
+    23580851, 23705780, 24157363, 24157678, 24162675, 24162707,
+    24164801, 24165011, 24170117, 24170600, 24170674, 24172723,
+    24286579, 24290884, 24381075, 24384564, 24384684, 24385093,
+    24388712, 24388997, 24395141, 24395365, 24416434, 24416904,
+    24426643, 24426675, 24426739, 24430756, 24430771, 24432744,
+    24434867, 24622126, 24622254, 24627347, 24627571, 24627588,
+    24627801, 24627813, 24627828, 24627848, 24630660, 24630724,
+    24716916, 24716933, 24722887, 24723077, 25212984, 25348600,
+    25448876, 26250516, 26255855, 26379859, 26379892, 26391726,
+    26514820, 26728019, 26728072, 27408564, 27769011, 36256804,
+    36279764, 36804052, 36804116, 36804211, 37305971, 37365191,
+    37365230, 37365445, 37371475, 37377068, 37889479, 38047795,
+    38060216, 38098548, 38449811, 38475348, 38478949, 38479461,
+    38504005, 39396396, 40043826, 40047732, 40058436, 40437028,
+    41072761, 41072769, 41073299, 41489572, 41489587, 46189921,
+    46224819, 46320275, 46539940, 46546675, 46579316, 46839241,
+    46892851, 47245806, 47260846, 47699412, 48280039, 48341490,
+    48469395, 48479617, 48542764, 48714796, 48880818, 48898221,
+    49069509, 49077305, 50367749, 50861100, 50861106, 50874872,
+    52463905, 52463907, 52528261, 52547875, 52679844, 52942276,
+    53024372, 53028549, 53094004, 53847495, 54006900, 54105715,
+    54105747, 54109422, 54109812, 54121893, 54122053, 54141345,
+    54309549, 55031075, 55182440, 55182443, 55186884, 56238578,
+    56676402, 56801957, 57723027, 68232371, 68267172, 68267696,
+    68527559, 68563124, 68563444, 68617665, 68630692, 68630706,
+    68752793, 68765868, 68789363, 68791476, 68833669, 72406681,
+    72451493, 72465829, 72564293, 72590803, 72615302, 72623556,
+    72661235, 72754342, 72755013, 72756526, 72760775, 72983685,
+    73027762, 73186756, 76206126, 76681394, 76782770, 76916169,
+    77006425, 79727987, 79728819, 80186739, 80197765, 82888851,
+    82977971, 83431602, 83436999, 83474721, 83501234, 83513733,
+    83513837, 83533076, 83633607, 86027443, 86030440, 86030483,
+    86042924, 86148200, 86148467, 86148724, 86148744, 86152339,
+    86282284, 86283475, 86285588, 86292723, 86486190, 86486194,
+    86489925, 86498917, 86685865, 86691884, 89196933, 89267380,
+    89331890, 89335239, 89436307, 89534644, 89571506, 89592197,
+    89723054, 89723957, 89728164, 89804978, 89805294, 89953875,
+    89957831, 101789875, 101818532, 102117540, 102117554, 102143553,
+    102154931, 102173868, 102173874, 102175109, 102193203, 102304238,
+    102306994, 102311367, 102318260, 102344143, 102356012, 102388101,
+    102407444, 102419620, 102419635, 102544430, 106304595, 106337748,
+    106385075, 106385586, 109094355, 109094483, 109099109, 109099237,
+    109103333, 109103539, 109103763, 109217427, 109219187, 109221459,
+    109221477, 109233829, 109350259, 109552741, 109559397, 109562547,
+    109563054, 109651572, 109657509, 109742169, 109758568, 110145843,
+    110564769, 110693765, 110694067, 110765235, 113288627, 113301093,
+    113544563, 113546708, 113555747, 113741171, 113757348, 113757362,
+    113757363, 113759379, 113759385, 116445348, 116532679, 116594853,
+    116797490, 116800985, 116801107, 116807086, 116820020, 116823193,
+    116827251, 116827591, 116831540, 116831726, 116834353, 116834713,
+    116855283, 116857127, 116894884, 116895922, 116925604, 116925619,
+    116932786, 116996274, 117068270, 117095059, 117095065, 117096837,
+    117096942, 117099109, 117099155, 117099822, 117118547, 117148153,
+    119574917, 119577235, 119703173, 119705908, 119846067, 119852339,
+    120235621, 123293170, 123295923, 123326957, 126988467, 135693541,
+    135732402, 135734888, 135931335, 139497881, 139505842, 139514131,
+    139527813, 139535406, 139560069, 139564500, 139568261, 139637924,
+    139641010, 139641241, 139662388, 139662788, 139666885, 139708581,
+    139855667, 139859589, 139876101, 139888068, 139928620, 139928740,
+    139939884, 139990468, 140007065, 140088916, 140092654, 140092997,
+    140117292, 140121204, 140190821, 143700455, 143838380, 143857842,
+    143890036, 144123335, 144128178, 144249972, 144285875, 144292025,
+    144385157, 144385479, 150065650, 150351922, 150373678, 150406789,
+    150421075, 150570213, 150636933, 150803923, 153257395, 153401715,
+    153409710, 153409714, 153409715, 156837319, 156902579, 169062579,
+    169425060, 169452722, 169452953, 169485767, 170376563, 172282020,
+    172282354, 174265460, 174276180, 177873074, 180541614, 181446035,
+    181713069, 181937733, 181940729, 182487429, 182592967, 182634745,
+    182682853, 182691269, 182965480, 183096901, 183113299, 183117381,
+    183117465, 183330213, 186295961, 187252307, 187794949, 188319539,
+    188352133, 189015155, 189020451, 190397957, 191019667, 193041572,
+    193041940, 193042035, 193058405, 193115668, 193253011, 193450275,
+    193463748, 193467508, 193467988, 193478228, 193598916, 193598932,
+    193611827, 202459427, 202482732, 202483143, 202494450, 202682532,
+    202688921, 202780846, 202810777, 202817203, 202978482, 203018418,
+    203038898, 203112019, 206975479, 206996869, 207234664, 210810981,
+    210940051, 211015237, 211166663, 211169444, 211177650, 211223955,
+    211226802, 211228276, 211229874, 211232360, 211232389, 211389484,
+    211439780, 213965298, 214207858, 214211860, 214416979, 214417945,
+    214419500, 214424754, 214738375, 217452722, 217461239, 217648292,
+    217648307, 217652404, 217652724, 217658412, 217658420, 217658532,
+    217658546, 217666995, 217697580, 217750804, 217762440, 220247204,
+    220247219, 220370329, 220370757, 220500025, 220500197, 220501444,
+    220719278, 220898963, 223809700, 223978990, 224024133, 236239012,
+    236324633, 236365255, 236520677, 236523694, 236532003, 236533038,
+    236593330, 240586930, 240592563, 240598437, 240601267, 240603525,
+    240603545, 244365971, 245048775, 247511141, 247957548, 247978163,
+    251007150, 251108741, 251248812, 251252016, 251273507, 251285678,
+    253792435, 253804819, 253808947, 254262981, 254268868, 254268947,
+    254271112, 256952467, 257085075, 257200292, 257200307, 257208985,
+    257210529, 257216562, 257721793, 269559443, 269923506, 269947044,
+    269947269, 270024878, 270076402, 270078130, 270078361, 270214599,
+    270239017, 270337604, 273715364, 273715378, 273724040, 273730195,
+    273731748, 273731762, 273733806, 273980692, 274085044, 274088100,
+    274270252, 274273369, 274273582, 274283699, 274283822, 278007982,
+    278110386, 278110617, 278242759, 278472135, 284273849, 284561581,
+    284570103, 284628596, 284638803, 284698055, 284772850, 284773555,
+    284807332, 284807340, 284824979, 284871065, 284871859, 290883009,
+    290883027, 290921650, 290922073, 294734116, 309804613, 315661491,
+    316069317, 316146804, 316161620, 316161637, 316776627, 316784037,
+    316806308, 316810286, 316816882, 316868052, 316882509, 317019737,
+    317040820, 317072837, 317216403, 317298260, 317301893, 317326693,
+    317330884, 317330900, 317396596, 317400709, 322557092, 322557107,
+    323006753, 323006755, 323589510, 323664051, 336702644, 336843826,
+    341396665, 341550696, 351582372, 357702835, 358030725, 358032882,
+    370461874, 370625587, 374746607, 374945964, 378681529, 378873161,
+    378941604, 378941618, 378996325, 384096435, 385422382, 391873844,
+    403772819, 403837106, 403842227, 404129921, 404247024, 404298930,
+    404362649, 404362868, 404366799, 404377778, 404379937, 404404328,
+    404481202, 404526675, 404537012, 407933106, 407936677, 407951539,
+    408126585, 408131012, 408359090, 408362632, 408374451, 408538290,
+    408538606, 408572082, 408622483, 412125573, 412328595, 412456345,
+    412526227, 412554290, 412560548, 412669220, 412733604, 412733614,
+    412766597, 412820935, 418418852, 418481541, 418481797, 418491556,
+    418618532, 418846105, 418847922, 418884772, 418885296, 419014087,
+    419024051, 419108249, 419108435, 419112391, 419141236, 425481817,
+    429466739, 437500084, 437555374, 437563556, 437564047, 437565849,
+    437622355, 437622448, 437626311, 437651177, 437716197, 437729458,
+    437736492, 437848453, 437853486, 437855272, 437855685, 437857444,
+    437857458, 437857460, 437899442, 437921223, 437930296, 437932210,
+    437933637, 441590830, 441591469, 441635504, 441878706, 441892441,
+    441929772, 442045849, 442047666, 442107283, 442111571, 442114532,
+    442124467, 442124579, 442246255, 445780357, 445883033, 446113223,
+    446125701, 446253554, 446287012, 446440903, 452011397, 452072851,
+    452072883, 452073038, 452076761, 452089221, 452339137, 452367828,
+    452399161, 452406457, 452415763, 452579737, 452597139, 452599986,
+    452601326, 452607571, 452639379, 452662867, 452666547, 452666823,
+    456380050, 458821810, 458853765, 458856109, 458904620, 463050118,
+    471242137, 471419383, 471436338, 471437361, 471475694, 471475909,
+    471488069, 475056217, 475056537, 475173028, 475173253, 475537591,
+    475648164, 475711532, 475726977, 475760933, 475764340, 475812012,
+    479308972, 479437459, 479841326, 485571737, 486093868, 486104121,
+    486155365, 486155481, 486155758, 486217107, 491923060, 492210354,
+    492391603, 492458158, 493130017, 505746548, 506070318, 506582611,
+    509810259, 509813861, 509824180, 516036212, 518399429, 520272036,
+    520404260, 520758387, 520758766, 522227077, 522327635, 522362350,
+    522493230, 524555859, 526004404, 526009012, 527898195, 529308846,
+    538029220, 538029236, 538313829, 538383763, 538449491, 538510469,
+    538512556, 538514900, 538530201, 538561700, 538561715, 538563058,
+    538580436, 538593772, 538742841, 538748359, 538755116, 542287303,
+    542575916, 542622085, 542713316, 542717236, 542723566, 545311923,
+    545765555, 545772019, 545850981, 546417828, 546418352, 546421027,
+    546475187, 546714103, 547100051, 549489828, 549489843, 549501107,
+    549501108, 549501587, 549506465, 549507251, 549512356, 549512370,
+    549619301, 549621989, 549632665, 550149422, 552709300, 552784473,
+    552909459, 552914414, 553002085, 553002105, 553209900, 553231815,
+    553242668, 553242788, 553242802, 553256591, 553302163, 553357490,
+    553358931, 555787877, 555803826, 555915442, 555915576, 555930265,
+    556043428, 556043443, 556055187, 556060142, 556066995, 556243252,
+    556250644, 556253362, 556259492, 556259502, 556263459, 558969123,
+    558970020, 559296676, 559424915, 559497605, 559500965, 559521956,
+    559769989, 563749358, 592630948, 592957604, 592957619, 605096244,
+    605135916, 605136327, 605169139, 605169331, 605342884, 605342899,
+    605491693, 605494451, 605498532, 605623705, 605692082, 605693383,
+    605693427, 609259698, 609268121, 609268377, 609275374, 609289861,
+    609322380, 609326548, 609330693, 609336900, 609359021, 609375333,
+    609424979, 609428933, 609435213, 609441220, 609441381, 609453636,
+    609459237, 609461669, 609461742, 609555572, 609617541, 609625254,
+    609631268, 609649966, 609650251, 609653913, 609658308, 609664645,
+    609664709, 609685682, 609701932, 609748274, 609752116, 609762900,
+    609848997, 609855092, 609861204, 609867156, 609867173, 609879340,
+    609879342, 609900110, 609948716, 609952951, 609977924, 613208333,
+    613485038, 613553747, 613557703, 613655187, 614049223, 619789971,
+    619796084, 619818164, 620114084, 620114098, 620351666, 620365401,
+    620411027, 620417202, 620417203, 626067634, 626402759, 626473138,
+    628144257, 638699684, 638717997, 638781001, 638784921, 638785177,
+    638892691, 638977625, 639025541, 639260238, 639313351, 639411655,
+    640731300, 640858291, 640858403, 640947617, 640947621, 640957932,
+    641190052, 641190067, 641192225, 641275054, 641279508, 641285516,
+    642822308, 642828392, 642829806, 642891204, 642894004, 642896370,
+    642897477, 642950599, 642952370, 642954404, 643175540, 643182770,
+    643237509, 643245554, 643255794, 643369249, 643376172, 643376307,
+    643389604, 643389618, 643389619, 643453317, 643503685, 643540423,
+    643585068, 645959859, 645960183, 645972132, 645972147, 645974180,
+    645974195, 645978276, 646092435, 646223236, 646236819, 646433427,
+    646436228, 646438052, 646438066, 647215148, 647215268, 647215792,
+    647370196, 647387314, 647414149, 647414169, 647437701, 647614642,
+    649373127, 649376147, 649382547, 650286611, 650286789, 650416307,
+    650419476, 650631211, 650632601, 651673224, 653364402, 653370412,
+    653372596, 653403821, 653661593, 653678756, 653873316, 653958420,
+    653965459, 653969509, 653993140, 654347443, 654476659, 654480488,
+    654480531, 654579269, 654610610, 654625076, 654814382, 654822035,
+    654825061, 654906404, 654910919, 654910932, 656049733, 658540933,
+    658545843, 658552339, 658552979, 658557587, 658559140, 658559155,
+    658559267, 658559667, 658564260, 658670745, 658688175, 658804083,
+    658804089, 659000691, 659009710, 659011763, 659015844, 659015859,
+    659096878, 659097028, 659100717, 659100852, 659101299, 659104884,
+    659105125, 659105223, 659105299, 659111269, 659111367, 659117163,
+    659117172, 659198255, 659210532, 659337395, 659337907, 659621461,
+    659633460, 659640709, 659689646, 659757234, 659869860, 659869875,
+    659993778, 660017209, 660084290, 660095385, 660149657, 660166841,
+    660428137, 661819566, 661966952, 664177132, 664227896, 664391853,
+    672215219, 672215220, 672247173, 672373924, 672455726, 672507335,
+    672536020, 672541860, 672734388, 672736454, 672813551, 672832788,
+    676438479, 676791764, 676794546, 676804915, 676940274, 676974756,
+    679524723, 679649966, 679654579, 679657049, 679660851, 679786739,
+    679786867, 679791257, 679983347, 679990504, 680072228, 680072244,
+    680082484, 680083182, 680083187, 680178771, 680635572, 680760915,
+    680954034, 680957337, 680961479, 681168549, 681182675, 681193636,
+    681193651, 681201838, 686884079, 687124660, 687244943, 687283877,
+    687350899, 687474067, 687572548, 689999219, 690000050, 690000051,
+    690005395, 690005459, 690010213, 690017697, 690018476, 690128537,
+    690140236, 690141331, 690259347, 690260012, 690260147, 690261363,
+    690274693, 690280737, 690470419, 690654579, 690671251, 690791879,
+    693577159, 693581996, 693710009, 693713060, 695382725, 695384729,
+    697836999, 712030337, 717899821, 719358341, 719633875, 719636133,
+    719722099, 719725925, 719731819, 720095280, 721553029, 721828900,
+    723752404, 724736684, 739366573, 739649197, 739660964, 739660979,
+    739662003, 739780039, 739845284, 739845299, 743559666, 743903730,
+    743920819, 744032300, 744039641, 744050355, 744050872, 744082604,
+    747753773, 747771379, 747822244, 747822258, 748138798, 748245669,
+    748266990, 748267155, 748278828, 754025875, 754224307, 754341285,
+    754587219, 754591175, 754767026, 773118130, 773205156, 773206196,
+    773279908, 773404836, 773431474, 777040520, 777044462, 777063469,
+    777073127, 777170329, 777297172, 780309907, 780448372, 781298852,
+    781325721, 781652471, 781662386, 781668530, 781788615, 781816301,
+    781820083, 781852974, 782042692, 787912147, 787943602, 787976366,
+    788081828, 788081842, 788082835, 788091161, 790941874, 790941875,
+    840336641, 844155289, 844509687, 848474259, 873892129, 888552660,
+    888612295, 892616211, 1150690969, 1160951909, 1175590329, 1177731731,
+    1178064340, 1178258596, 1183094469, 1192928837, 1193773108, 1194111267,
+    1195687379, 1195972211, 1209553060, 1209553074, 1209553394, 1212749427,
+    1224233124, 1231075429, 1231211109, 1231342756, 1231343090, 1281402451,
+    1281527443, 1294240814, 1309981300, 1394804293, 1395008965, 1395146324,
+    1477510561, 1478539553, 1480040940, 1483901505, 1483917601, 1489149092,
+    1489160441, 1489493156, 1495434393, 1497548964, 1511659186, 1511859655,
+    1512347092, 1515655332, 1515791457, 1526144628, 1526381203, 1527121348,
+    1544971892, 1544972101, 1545223609, 1546950100, 1548208705, 1553368467,
+    1559896242, 1564186195, 1564654017, 1564778145, 1564788389, 1568970393,
+    1569799321, 1570160197, 1570383269, 1627441324, 1627555219, 1627555411,
+    1627792548, 1627792563, 1627995845, 1666240803, 1681139397, 1687791047,
+    1688026561, 1696643301, 1696913452, 1696913572, 1696913587, 1698991493,
+    1699008147, 1699462731, 1728220819, 1731253652, 1731514003, 1731900580,
+    1731900595, 1731905700, 1765838195, 1765979668, 1766392948, 1782195694,
+    1782895090, 1798981921, 1799634515, 1817773285, 1847136420, 1851375013,
+    2184553927, 2189472819, 2190017838, 2193668197, 2194030062, 2196088263,
+    2196182611, 2200143150, 2200511666, 2201327251, 2202670681, 2316411059,
+    2316903879, 2316972211, 2318456421, 2318906547, 2319590855, 2320055789,
+    2327890611, 2328077997, 2328138963, 2328139461, 2328344819, 2330101384,
+    2330106164, 2334577793, 2335477939, 2336892359, 2336986286, 2453441925,
+    2453808583, 2457048692, 2462459335, 2462459374, 2464294343, 2465611001,
+    2466754610, 2476788293, 2477328005, 2551655604, 2556021924, 2565975204,
+    2566102194, 2566628807, 2652513735, 2663700769, 2666898887, 2666927150,
+    2669811283, 2672439475, 2673398964, 2675320263, 2752621748, 2761071001,
+    2761557294, 2761565800, 2767229106, 2767558227, 2767855794, 2767887636,
+    2767965362, 2856556179, 2861961394, 2871469511, 2873769427, 3257186484,
+    3267471021, 3267765703, 3268593715, 3268945351, 3269603507, 3271592325,
+    3271872556, 3271873004, 3272213806, 3272234565, 3273794595, 3273823827,
+    3273824940, 3274253476, 3274253490, 3274253491, 3274325486, 3275012595,
+    3275367879, 3275796967, 3277432263, 3277465070, 3398837703, 3404338771,
+    3404351532, 3404351667, 3404355161, 3407918371, 3408528686, 3491171507,
+    3491175588, 3491175603, 3491182764, 3491254450, 3491306660, 3491306674,
+    3491306675, 3491309209, 3491319986, 3491351859, 3494953138, 3495013540,
+    3499207854, 3499562597, 3505687731, 3509041443, 3542200499, 3542209844,
+    3544508590, 3625235620, 3625526937, 3625569459, 3625569571, 3629168818,
+    3629169328, 3629172900, 3629173145, 3633494675, 3633743493, 3633783923,
+    3640235417, 3640235636, 3640239559, 3640251973, 3640271027, 3646542002,
+    3725697203, 3726233644, 3726255559, 3727730117, 3737523316, 3737523429,
+    3737624005, 3737634980, 3737826771, 3738248645, 3738386004, 3738600900,
+    3738605012, 3738615251, 3738698868, 3738699225, 3738699333, 3738703493,
+    3738707333, 3738710200, 3738719877, 3739325972, 3739326030, 3739326036,
+    3739374708, 3739428429, 3739686004, 3739850196, 3739854452, 3739860357,
+    3739866516, 3739878516, 3739878702, 3739882964, 3739883124, 3739883284,
+    3739896300, 3739948628, 3740640435, 3740640711, 3740673479, 3742148039,
+    3743880787, 3744011380, 3745142181, 3746170085, 3747024172, 3747040428,
+    3747041444, 3747041458, 3747041881, 3747098788, 3747098803, 3747102163,
+    3747153125, 3747161266, 3747171507, 3747793060, 3830501540, 3830501555,
+    3830501874, 3830589075, 3834752180, 3835307123, 3840987425, 3847332908,
+    3847539891, 3935937989, 3939128901, 3945053875, 3945338324, 3946462361,
+    3946462643, 3947505095, 4063634887, 4342193316, 4342193331, 4343309767,
+    4464186963, 4464190919, 4465922227, 4466184356, 4466193452, 4466280005,
+    4466288069, 4469085588, 4469198483, 4469209189, 4469209701, 4469329204,
+    4469340324, 4469340339, 4470674611, 4475380900, 4475506852, 4475624724,
+    4475639986, 4476418195, 4477847115, 4478051993, 4479694995, 4480027956,
+    4481931428, 4482845381, 4482964947, 4482975908, 4483043824, 4483196549,
+    4483336697, 4483753363, 4485984752, 4486104532, 4486106291, 4486320292,
+    4598253613, 4598447556, 4602857049, 4604612652, 4614143393, 4616915333,
+    4617000563, 4617045605, 4617416761, 4617426565, 4617536980, 4620208741,
+    4620325028, 4620535909, 4802100819, 4811261523, 4811957715, 4813017252,
+    4900758983, 4904832164, 4904832179, 4909110867, 4909114823, 4915216548,
+    5018519941, 5148554531, 5421540530, 5421606343, 5422847566, 5482267237,
+    5485509881, 5485575609, 5491429874, 5513029063, 5513029102, 5513035347,
+    5576494739, 5576837779, 5775739289, 5776724132, 5776724559, 5776836052,
+    5777036756, 5807066745, 5821876722, 5839597732, 5839597747, 5843064435,
+    5844149427, 5845851300, 5846120627, 5846214248, 5846906981, 5849474212,
+    5851105509, 5856994905, 5859100851, 5859625124, 5860041907, 5915655301,
+    5961200025, 5989082209, 6009899667, 6026344549, 6027720993, 6045644844,
+    6048484396, 6112617927, 6116480468, 6175183257, 6175499717, 6175506821,
+    6177344020, 6177476772, 6177576069, 6179378821, 6182458996, 6182701364,
+    6184095908, 6190960275, 6190960929, 6190971493, 6190975635, 6191106212,
+    6191106227, 6191187246, 6191201861, 6191303315, 6191303844, 6191388275,
+    6195165331, 6195577972, 6195582373, 6478701683, 6479822419, 6479822425,
+    6479852185, 6485845447, 6485857861, 6488991175, 6491342457, 6495311443,
+    6495315399, 6496200174, 6496589428, 6497244755, 6611949125, 6614599724,
+    6615606727, 6615868871, 6623899827, 6629688905, 6748251630, 6751392942,
+    6752063666, 6752487588, 6752487603, 6757426631, 6757684819, 6759166361,
+    6759168101, 6759261639, 6759264311, 6759355987, 6759515588, 6759589480,
+    6763485688, 6764635591, 6765876851, 6766077383, 6854779539, 6861431937,
+    6861432436, 6861592147, 6949620900, 6949620915, 6958487123, 6958491079,
+    6958759667, 6962152677, 6964815086, 6964825747, 6964828338, 6965069459,
+    6965077447, 6965089665, 6965397060, 6968250532, 6968250546, 7047914951,
+    7051840100, 7051842029, 7051975956, 7056046227, 7157895797, 7161914823,
+    7161956396, 7166632114, 7168772275, 7554176659, 7562729049, 7568688357,
+    7570906169, 7577195141, 7698827308, 7698827555, 7698828595, 7698829603,
+    7699342789, 7700102393, 7703266777, 7705601479, 7920536755, 7940980325,
+    8042132660, 8121660466, 8121684385, 8121684481, 8121700516, 8121753891,
+    8121898292, 8125468850, 8125469081, 8136005209, 8136664519, 8230930003,
+    8625901620, 8638312612, 8638312627, 8638408135, 8640796115, 8642796204,
+    8643090036, 8650803347, 8758892115, 8758896071, 8758906036, 8759158215,
+    8759169305, 8759354823, 8759420359, 8759485849, 8770820780, 8770823623,
+    8777209222, 8782222996, 8899532404, 8899550265, 8906184070, 8912518745,
+    8913561031, 9095423155, 9105970771, 9105974727, 9106133049, 9112447470,
+    9112567237, 9113834899, 9113839047, 9114649900, 9114883700, 9115903431,
+    9117554866, 9309407396, 9309488729, 9309922759, 9314567620, 9436435909,
+    9451278377, 9769977284, 9913747620, 10079083564, 10079377011, 10101171653,
+    10101171655, 10116697747, 10117063844, 10117063859, 10117171859, 10117172388,
+    10117267141, 10136049092, 10136999045, 10137821348, 10137821363, 10137929153,
+    10137929171, 10137930931, 10138324132, 10139777683, 10143540268, 10144630948,
+    10151962181, 10151962201, 10153528979, 10153660594, 10153663764, 10154018188,
+    10154018260, 10154021924, 10154062126, 10154068132, 10154581170, 10154588773,
+    10154592557, 10156552484, 10156822692, 10157007973, 10157011653, 10313839907,
+    10313840787, 10336216110, 10774484627, 10786342489, 10918411476, 10929484377,
+    11250640327, 11263359020, 11263359161, 11456226759, 11462649049, 11863637349,
+    11984709063, 12005916228, 12126135751, 12128063981, 12133705159, 12134228142,
+    12290597523, 12297414087, 12920729764, 12933277127, 12935904787, 12937565593,
+    12937565812, 12939044295, 12939737139, 12940939865, 12943217972, 12943398483,
+    13053859411, 13053863367, 13054326948, 13054354887, 13054386354, 13054453191,
+    13056497221, 13060059545, 13060192403, 13062755909, 13067490899, 13067494855,
+    13072671790, 13073235411, 13074306643, 13074310599, 13076058689, 13078267467,
+    13189171489, 13189580377, 13190215781, 13190216293, 13194514610, 13200838820,
+    13201941959, 13207479751, 13210127405, 13389407687, 13391409561, 13391417508,
+    13391417842, 13391734215, 13392651719, 13395797447, 13395856428, 13403133556,
+    13404317127, 13409850969, 13597115621, 13995615685, 13996856947, 13999836204,
+    14002038215, 14002041902, 14006918308, 14006918322, 14007010949, 14007567763,
+    14009509319, 14011438675, 14011438739, 14011442631, 14011671716, 14011737132,
+    14012744933, 14012753605, 14012782163, 14013276324, 14013276339, 14013830739,
+    14017672877, 14127932871, 14128109125, 14130908204, 14131013061, 14132323783,
+    14140118611, 14141761006, 14145410649, 14146962661, 14147665043, 14151879726,
+    14265587316, 14273381605, 14273619438, 14275495980, 14275621932, 14275622573,
+    14275818113, 14276022451, 14279544197, 14280113747, 14281188741, 14281188807,
+    14281213285, 14286476869, 14464364723, 14466854962, 14466855091, 14474690241,
+    14475770515, 14476956146, 14477283506, 14477304217, 14481302983, 14483199571,
+    14484459684, 14489530753, 14683320499, 14683395507, 14683507756, 14683612595,
+    14799025202, 14817736174, 14817952869, 14818088537, 15079868705, 15087222227,
+    15087618092, 15088198297, 15201801844, 15210258610, 15219769011, 15221898827,
+    15222851628, 15335654977, 15341898017, 15353972161, 15556945351, 15556971684,
+    15556971699, 15558947481, 15560087109, 15740572722, 15750731347, 15750842659,
+    15756531289, 15756535239, 16179111577, 16183889555, 16193342149, 16196615859,
+    16228255922, 16313924197, 16313927844, 16314043570, 16314043571, 16314148293,
+    16535437603, 16535438003, 16583730631, 16648709575, 16648832645, 16652903918,
+    16652936339, 16660286628, 16664267820, 16664278060, 16664278701, 16664280531,
+    16714483876, 16717494563, 16719783379, 16831856037, 16831888882, 16832140947,
+    16832144837, 16832288403, 16832373893, 16850158988, 17216870691, 17216931045,
+    17216931396, 17216935571, 17216939463, 17223326380, 17223340196, 17232476819,
+    17232668103, 17232962604, 17232962739, 17232967858, 17233970405, 17233978823,
+    17233978862, 17233979077, 17234501811, 17234573971, 17234695636, 17235056206,
+    17239673221, 17240069588, 17240243596, 17362367129, 17362453972, 17362462151,
+    17362572590, 17362953710, 17362986669, 17366619604, 17366717556, 17366728269,
+    17366734245, 17366779411, 17366826131, 17366951571, 17367154131, 17449832941,
+    17467231411, 17475150963, 17485374919, 17485682245, 17498051762, 17500786867,
+    17583678919, 17584035475, 17584044196, 17584044210, 17584214307, 17584395859,
+    17584399815, 17587817636, 17604781523, 17686697619, 17687479924, 17693102244,
+    17693102258, 17694897646, 17696601266, 17700663346, 17702685957, 17702725102,
+    17703736947, 17703765221, 17703769683, 17703773639, 17704818265, 17705620057,
+    17706437273, 17707485348, 17785722451, 17789199973, 17789232244, 17789294163,
+    17789527218, 17789527725, 17789617444, 17789617733, 17789720020, 17789734052,
+    17789818324, 17789822135, 17793394119, 17793713753, 17793765540, 17793765554,
+    17794008185, 17794008709, 17799655597, 17799681188, 17799681651, 17799730277,
+    17799730292, 17799783813, 17799784083, 17799825453, 17799910516, 17800013413,
+    17800019589, 17800110260, 17800117861, 17800238196, 17800238382, 17800238708,
+    17800270233, 17800307845, 17887012456, 17897498055, 17903926885, 17904031028,
+    17904707015, 17906148807, 17912639667, 18959705305, 18959705753, 18959782573,
+    18959913138, 18964096179, 18967801241, 18968570035, 19365399596, 19370761273,
+    19370805751, 19370976711, 19375822419, 19375826375, 19375957447, 19377983897,
+    19382188275, 19496280228, 19496280243, 19496310355, 19496314265, 19496314311,
+    19496576665, 19496576837, 19496587762, 19496811987, 19497275571, 19497735620,
+    19498444308, 19498444485, 19498582195, 19498780819, 19498784946, 19499586596,
+    19500010660, 19500010675, 19501725860, 19501814900, 19501926835, 19502012008,
+    19502124196, 19502516371, 19502775763, 19503165490, 19507757669, 19507761316,
+    19507761331, 19507873381, 19508536775, 19508798931, 19508808051, 19509270572,
+    19509270692, 19509992492, 19510461843, 19511944787, 19512296549, 19512304737,
+    19512304804, 19512304819, 19512412819, 19512501716, 19513644660, 19513648709,
+    19515230917, 19515552453, 19515558547, 19515577460, 19515588036, 19515719237,
+    19515749011, 19515749555, 19516410020, 19516691508, 19516803539, 19517613550,
+    19517806163, 19518358931, 19518372069, 19518372517, 19518376549, 19518494451,
+    19518508196, 19519293587, 19644261831, 19843655111, 19844348005, 19844348193,
+    19852927385, 19853350483, 19853354437, 19853354439, 19856929433, 20047144391,
+    20047340965, 20444489159, 20448817331, 20448925127, 20455935193, 20458027251,
+    20503279780, 20503279794, 20510323891, 20510650418, 20510653843, 20511373413,
+    20518086087, 20520685672, 20520801747, 20520944275, 20570127844, 20570553811,
+    20570580423, 20572518547, 20572608147, 20572677614, 20572683859, 20572719268,
+    20574475859, 20574479815, 20576638420, 20581848659, 20581852615, 20582807602,
+    20583600626, 20583687623, 20583717932, 20583857747, 20584185427, 20588052147,
+    20588467795, 20588471397, 20588471751, 20589422062, 20590503367, 20590506148,
+    20592114312, 20592117804, 20670725875, 20670948929, 20671178183, 20675186866,
+    20675372230, 20679508132, 20685799602, 20685869234, 20685869465, 20686018131,
+    20686022087, 20692226437, 20708758995, 20710884755, 20710892999, 20715845733,
+    20715965934, 20717023282, 20718003655, 20718006451, 20723668563, 20724233264,
+    20724721095, 20771907015, 20780036260, 20813325767, 20838756530, 20847142067,
+    20853401031, 20907857561, 20917045555, 20917134514, 20917724615, 20918087969,
+    20918215159, 20918222277, 20920604276, 20927024307, 20939482728, 20939678764,
+    20943252658, 20943316012, 20943316147, 20943316185, 20948002451, 20954172914,
+    20964935237, 21073372845, 21073842340, 21073842354, 21073842864, 21073896903,
+    21073896942, 21073909381, 21074060743, 21081730226, 21088339048, 21088452772,
+    21088503013, 21088511155, 21091104997, 21091222963, 21091227283, 21091242088,
+    21091364019, 21091367155, 21091369139, 21094340052, 21094343844, 21094343859,
+    21094344179, 21094406308, 21098800744, 21108167796, 21108987044, 21108987507,
+    21109253575, 21113312884, 21115282565, 21119796825, 21123055188, 21123055205,
+    21123110309, 21124809829, 21124818375, 21124847086, 21124847193, 21125072293,
+    21125149363, 21125338931, 21125342917, 21126190196, 21178230376, 21253668243,
+    21260539315, 21510887059, 21512201331, 21521343943, 21527500435, 21643763890,
+    21643763891, 21648311525, 21655358957, 21655594439, 21657921006, 21662074158,
+    21663196615, 21668439429, 21668451909, 21748568242, 21748568645, 21749024941,
+    21749106201, 21749109849, 21749110246, 21749117996, 21759696148, 21762311315,
+    21762311827, 21762659560, 21780338323, 21980286063, 21982490802, 21993135380,
+    21994276914, 21994277368, 21994286388, 21997704773, 21998347329, 21999169945,
+    22000279716, 22000772551, 22000772717, 22000772724, 22002321555, 22079974564,
+    22079974578, 22079984114, 22080005575, 22080067875, 22080099481, 22080172210,
+    22080174244, 22080174258, 22080343348, 22080591251, 22084112548, 22088340933,
+    22088341125, 22088353349, 22088490162, 22088955400, 22095235461, 22101479588,
+    22101479589, 22134850985, 22185349177, 22189581806, 22194474273, 22198724200,
+    22198822343, 22256668836, 22330772524, 22936593861, 23027983524, 23027990093,
+    23030349550, 23041004588, 23089696932, 23089696947, 23093380229, 23174829113,
+    23208178073, 23229507225, 23229507397, 23659128261, 23670040133, 23670862209,
+    23675049625, 23675059891, 23675577799, 23677144110, 23798779269, 23804919379,
+    23805449797, 23809288686, 23809408468, 23809598958, 23810643347, 23811246126,
+    23928120755, 23928127065, 23930222637, 23930312275, 23930316231, 23937287397,
+    23939646693, 23940437460, 23943861292, 23943892147, 23944530309, 23944548516,
+    23944548850, 23945327918, 24138876133, 24138921139, 24739718599, 24742569415,
+    24744961479, 24748926407, 24748959175, 24749082068, 24749090290, 24749811143,
+    24750694564, 24750694579, 24865422803, 24865482183, 24865546418, 24866031027,
+    24866031220, 24866143821, 24866340083, 24866456805, 24866563717, 24868169159,
+    24869443012, 24873509523, 24876531109, 24876557767, 24876615237, 24884418126,
+    24970335283, 24970404018, 25011037639, 25012879091, 25013196371, 25013200327,
+    25018246599, 25019301556, 25019487859, 25218618963, 25218622919, 25218629300,
+    25218852004, 25218883888, 25301631140, 25310139987, 25310143943, 25310154926,
+    25551087047, 27369348274, 37030077934, 37160900229, 37166318708, 37618890019,
+    37687414948, 37687512228, 37691200980, 37698058899, 37704238201, 37704238725,
+    37859023012, 38106943779, 38173722788, 38262216089, 38262220441, 38274118041,
+    38705698387, 38705702597, 38798479524, 38799025646, 38840993413, 38991402452,
+    39012913316, 39101026468, 39175464430, 39394413732, 39394413747, 39402978899,
+    39402978905, 39408731257, 39408731781, 41008877732, 42058491059, 44631131348,
+    44640286899, 44644566469, 44644682387, 47663785415, 47924630760, 47963224749,
+    48391409842, 48505326638, 48505326643, 49439100211, 49439100563, 49439107236,
+    49439107251, 49707798692, 49878317157, 49878443463, 49883951513, 50053957796,
+    50072730777, 50073228467, 50252228039, 50255369797, 52078122452, 52081772708,
+    52082184504, 52089890247, 52095845480, 52095866924, 52095867044, 53319640749,
+    53796460708, 53796460723, 53944423892, 54057716787, 54292585636, 54296957092,
+    54301230483, 54367727795, 54368260387, 54833828339, 55404038553, 55404252324,
+    55408048292, 55408447652, 55420822983, 56115777715, 56115777827, 56238756131,
+    56506818724, 56506821796, 56511349395, 56511369380, 56515777669, 56521996473,
+    57030262227, 57052149861, 58285762030, 58494952903, 69902447090, 69915035937,
+    70197382308, 70399332851, 70404580819, 70416373331, 70436062604, 70436398533,
+    70436427220, 70436455845, 70473301485, 74205013447, 74241785267, 74332977330,
+    74358400498, 74500462756, 74500462771, 74563397267, 74832217317, 78463142956,
+    79008370745, 81777534407, 82111210951, 82115270227, 82115274183, 85340764403,
+    85340882507, 85517370817, 85545059929, 85551531685, 88083706036, 88095170739,
+    88216020423, 88354268615, 88363738567, 88551349305, 88553576005, 88571385427,
+    88574891603, 88574895559, 88766337669, 91582764627, 91582768583, 91678099745,
+    91683475758, 91915490931, 104229967507, 104561315890, 104568259691, 104591757601,
+    104595013102, 104605983982, 104623907886, 104690984601, 104711506084, 104771934252,
+    104776111699, 104776639943, 104778415571, 104810599045, 104825502963, 104825513588,
+    104829533785, 104829887943, 104832938275, 108863860786, 108890035801, 108938840228,
+    109057588697, 111712744494, 111716869614, 111717623239, 111717848467, 111720142419,
+    111721813587, 111721817543, 111722014151, 111838500468, 111840437703, 111840444084,
+    111850851372, 111983872174, 112188827079, 112392773811, 113220694066, 113350715027,
+    113350717490, 113415693806, 113424274899, 113490928686, 116018226291, 116133402195,
+    116133406151, 116133537223, 116269622727, 116279813575, 116281084972, 116488676807,
+    116689344083, 119222314439, 119298196780, 119600628325, 119600749747, 119604152609,
+    119604192300, 119604315279, 119623956644, 119623956659, 119635228819, 119635360403,
+    119635687833, 119638378660, 119638634660, 119638634674, 119638726277, 119638838436,
+    119638838450, 119638840772, 119639036068, 119639036082, 119658431123, 119658432979,
+    119658433171, 119658665093, 119658845829, 119661798516, 119662103716, 119663040115,
+    119675326642, 119675342483, 119675531443, 119675684308, 119675729074, 119676112531,
+    119676118483, 119676254867, 119676259987, 119676385957, 119676666996, 119676667481,
+    119676667508, 119676681619, 119700274667, 119793915507, 119836692771, 119844549811,
+    119877442739, 119904773523, 119905326675, 119905330355, 119905330631, 119909521017,
+    119929373925, 119929382343, 122576053703, 122576053742, 122576053957, 122576066117,
+    122722498604, 122729711905, 122729827372, 122930439623, 126052124716, 126052124851,
+    126250825849, 126286804146, 130335314098, 139128673907, 139184899685, 139224961202,
+    142845814213, 142854464933, 142913996978, 142918395374, 142920960164, 142921218212,
+    142927365733, 143014840484, 143018894791, 143212119621, 143220479571, 143220479577,
+    143259715636, 143298711187, 143360894611, 143448941637, 143454877860, 143454877874,
+    143457402387, 143480107172, 143484113060, 143484113394, 143495275975, 143533903109,
+    143551512083, 147138465971, 147149266597, 147150000306, 147150321811, 147711971492,
+    147711971737, 147711971826, 147741290660, 147741460645, 147741855922, 147743719013,
+    147743823316, 147743824050, 147743905413, 147745459379, 147756486834, 147756994664,
+    147757336371, 147757452332, 147757650099, 147761182821, 147761444980, 147761734772,
+    147850401220, 147850896878, 153667315141, 153668195796, 153987174691, 153991185876,
+    154016556526, 154331921444, 156809757925, 156813545763, 156824287475, 156954633671,
+    157081281991, 157083346375, 160593225198, 164753745011, 173489297012, 173491402995,
+    173495597299, 175538418979, 176416931283, 176801501348, 180171187246, 184855176686,
+    184855185699, 184855185902, 184865176211, 184868406740, 184993220997, 185829822628,
+    185944221127, 186078253235, 186079880686, 186281934291, 186302647603, 186307306660,
+    186307306661, 186307306674, 186867131847, 186944834724, 186947610055, 186981633188,
+    187067246023, 187075859634, 187101023396, 187183179207, 187353710259, 187451191460,
+    187474282885, 187491231175, 187508008391, 187512198553, 187512267955, 187512271012,
+    187521087589, 187574926853, 189295541715, 189300969651, 190758397593, 190758659566,
+    190766923940, 191431822830, 192880739973, 193547810996, 193551909153, 194967508014,
+    195467839109, 195608481849, 195608493509, 195727374437, 197615990948, 197615990963,
+    197616218291, 197677594853, 197679261127, 197682434212, 197740122276, 197755250277,
+    197846443667, 197891073479, 198106878116, 198106894131, 198110728356, 198111087795,
+    198117991891, 198118247732, 198118459570, 198121739845, 198245290148, 198245426674,
+    198245431340, 207321710259, 207342675609, 207547451571, 207678219314, 207678219443,
+    207986697861, 211582372004, 211582372019, 211613812313, 211699172459, 211707803891,
+    212017920812, 212185962540, 216066037331, 216066041287, 216230462885, 216293379251,
+    216296372467, 216301936804, 216344595636, 216432084364, 216432092741, 216440473157,
+    216649091251, 219097077331, 219097081287, 219236567429, 219548362183, 219562976711,
+    219565837971, 222387873223, 222680308900, 222788912524, 222789604402, 222873880180,
+    222874423897, 222882351513, 225523148270, 225659553349, 225672074708, 225793479065,
+    226004444338, 229180581358, 242030618055, 242033480773, 242034000372, 242245576133,
+    242271570084, 246362474117, 246362488499, 246362547315, 246404010585, 253926934105,
+    257235795635, 257368340978, 259883959941, 259896124531, 259900218028, 260015003252,
+    260019201479, 263119316014, 263372978277, 276425671923, 276425686507, 276425872772,
+    276426008007, 276426032261, 276505475236, 276560578117, 276560592356, 276724753454,
+    280284767685, 280299354355, 280860689637, 284785608499, 285195942179, 285200599331,
+    291391191283, 291396257587, 291396768035, 291425879492, 291425883763, 291426010341,
+    291426156270, 291426254411, 291458697267, 291607185797, 291638661164, 297864210073,
+    297872271001, 297901036691, 301875043502, 313715729625, 313715730073, 322535111987,
+    323734522020, 323749499044, 323752548516, 324380267988, 324383969444, 324383969459,
+    324386858439, 324389733989, 324393322660, 324413785733, 324414280820, 324426912345,
+    324476719268, 324481263237, 324487689260, 324487689380, 324490283172, 324628194483,
+    324755625428, 324913418404, 324917240467, 324924655780, 324928583781, 324946610220,
+    324946825380, 324946953332, 324946957940, 324946961906, 324946966572, 324946966708,
+    324946974764, 324950984325, 324960041140, 325009909230, 325014114802, 325018297838,
+    325024372900, 325024372915, 330154692772, 330758915535, 345209509477, 360427488659,
+    366287951316, 366289724460, 366889870725, 383817256313, 384167282244, 384189319315,
+    393313134023, 413868393701, 414071805061, 414102857159, 414110032036, 414110032051,
+    417738462803, 417738466759, 417807911091, 418325497299, 422086921380, 422086921395,
+    422187771301, 422224464376, 422224471495, 422355641957, 422426846663, 422457821477,
+    422639352051, 422657459321, 422657459801, 428525364718, 428667966568, 447859701939,
+    447987131845, 448000086307, 448067405252, 448067667246, 448102213273, 448154881313,
+    448157505715, 448221386323, 448221390279, 448230210625, 448242168217, 448356033006,
+    448364422565, 448373490917, 448380929476, 448424846791, 448427271212, 448442996339,
+    448565520197, 452099492004, 452099492019, 452189062436, 452189062725, 452189070789,
+    452189149228, 452234361075, 452484203973, 452497843244, 452497843379, 452652697044,
+    452702805171, 452717577857, 452717850915, 456449629230, 456487123091, 456489475348,
+    456753022553, 456755822035, 456815871379, 456819910469, 456820117682, 456820118105,
+    456826365593, 456998043091, 456998245961, 456998825139, 456999376499, 462859675289,
+    462922589639, 462922778245, 462926587044, 463105316421, 463224656557, 463258388057,
+    463260332321, 463262596691, 463273072211, 463392463026, 463407908069, 463470148993,
+    463502705966, 463502714311, 463526598100, 469649113477, 469872256046, 482791110700,
+    482803778963, 482857944709, 486491082081, 486517638245, 486641641157, 486714640882,
+    487096157701, 487100762483, 490812671397, 491190925455, 491390475438, 497760121241,
+    497767683662, 497818877419, 497823196324, 497886333106, 504026971827, 518186948772,
+    518186948786, 518216005796, 518719645166, 518740518052, 518740592804, 522045695431,
+    522049394259, 522049397804, 522060054085, 527611215265, 529134003315, 532758706419,
+    532762644644, 532762644659, 532762644978, 532892925395, 533129008596, 533129176709,
+    533256906565, 533256976428, 534863488455, 534867543641, 534959826757, 535031140396,
+    535031140516, 535033067564, 538618353092, 538619393203, 538620444243, 538628634788,
+    538634781800, 539205156261, 539205189221, 539205309476, 539205669939, 539205772471,
+    550941793459, 551146890695, 551208734766, 551434835001, 551434989740, 551439257644,
+    551454805381, 551454971475, 551487553108, 551487782468, 551510260371, 551521798611,
+    551577593326, 551682226835, 555161393836, 555614518739, 555735304627, 555738435875,
+    555748931628, 555805713902, 558398604409, 559204830252, 559541831859, 559962006981,
+    562689414739, 562689418695, 562694857843, 562695454285, 562695551661, 562700551275,
+    562700887668, 562810160596, 562810181189, 563359065543, 565999357587, 566179276231,
+    566274139315, 566274662564, 566274696307, 566486927749, 566487203283, 566487483700,
+    566509577710, 566509577925, 566519695749, 566519695769, 566520546884, 566520756467,
+    566534749363, 566639532716, 569120531557, 569254395571, 569258739156, 569264870981,
+    569264884915, 569267767460, 569271040101, 569271040659, 569271044805, 569271494087,
+    569271506501, 569274308339, 569274318515, 569400497747, 569400501703, 569401484953,
+    569405585586, 569588615577, 569588979123, 569589798035, 569591368868, 569591368882,
+    569591368883, 569591369363, 569593082035, 569594414515, 569594418803, 569597136531,
+    569600429220, 569600429235, 569600626852, 569600626867, 569600659865, 569603427617,
+    569603443097, 569603443353, 569603771436, 569603771556, 569606935668, 569607063173,
+    569607628243, 569607949804, 569609851044, 569609851058, 569609851059, 572384382361,
+    572911781477, 572925660339, 572928984532, 606713030297, 606717220435, 606852490734,
+    619864210468, 620030638323, 620230064172, 623880971719, 623881364974, 623882057971,
+    623890458788, 623890808403, 623950223524, 623950223538, 623950223539, 623950385561,
+    623950451186, 623960985764, 623960985778, 623961118297, 624000345543, 624051177516,
+    624051177636, 624058076819, 624067581107, 624080523428, 624088823852, 624088961202,
+    624088961625, 624184905892, 624248245412, 624248366535, 624248366574, 624248366789,
+    624251948196, 624251948211, 624252618196, 624256125317, 624256329198, 624281565348,
+    624285590707, 624285878450, 624290107570, 624296666567, 624318138532, 624386166948,
+    624393489572, 624397209764, 624397209778, 624400054931, 624402968867, 624436629139,
+    624436758692, 624436758707, 624486828136, 624487182514, 624487389348, 624487389363,
+    624491107796, 624497678500, 624497969253, 624498817637, 624503015588, 624503104628,
+    624503967908, 624516444338, 624516446372, 624534263493, 624537712804, 624587485348,
+    624587920563, 624591821988, 624591822002, 624592266734, 628616740293, 635019153699,
+    635098793605, 635254220270, 635298828933, 635307342003, 654313071795, 654362158535,
+    654383490152, 654602473529, 656104953427, 656104957383, 656238758191, 656330085765,
+    656340813395, 656363949235, 656580937156, 656581207656, 658256273572, 658256273587,
+    658257721388, 658325683667, 658327016857, 658327021209, 658452429459, 658611753124,
+    658645831858, 658649843283, 658675220051, 658694649957, 658742249093, 658796361829,
+    658831084723, 658861506003, 658896107763, 659031110041, 661744162260, 661744264647,
+    661944673735, 661945587283, 661945591239, 661950697650, 661952497253, 662952328659,
+    663191867556, 665893479879, 666029543833, 666246360353, 666246494497, 666840209012,
+    667918377460, 669014107591, 669027440281, 669163521420, 669164209733, 669348304467,
+    669366494702, 669382687897, 669383368756, 669667038798, 670063502791, 670184085075,
+    670184089031, 670186112403, 670186117411, 670186490541, 670188019891, 670195656135,
+    670197491143, 670533533267, 670537754055, 674349917639, 674358232644, 674358240711,
+    674362893767, 674362959303, 674364702163, 674365100211, 674483480007, 674615367251,
+    674830493127, 674915196180, 674915359922, 674915554553, 674919554696, 674923401625,
+    674923652551, 674930039986, 674930040217, 674936102277, 675018881683, 675019531719,
+    675029657031, 675461369491, 675467247045, 675473328174, 675522197913, 675591407780,
+    675626012307, 675689041964, 675706603909, 675873564101, 675937658020, 675937658034,
+    675937658035, 675937766035, 675937766564, 675993914547, 675995106771, 675995225132,
+    676004963941, 676006974916, 676010973228, 676010973682, 677847147975, 677847995987,
+    677854159012, 677854159027, 680116310179, 680131612953, 680131837401, 680132230579,
+    680153136549, 680164609331, 688676884644, 688765581601, 688880013476, 689075529198,
+    692600444499, 692600448455, 693016856197, 693016971308, 693181397036, 693186627973,
+    693389835755, 693390061747, 695828088260, 695954183763, 695968611577, 695968801971,
+    696101742023, 696101748772, 696307406056, 696310276755, 696310662596, 696393961636,
+    696398524594, 696405173703, 696508846137, 697300297157, 697531049645, 703541682354,
+    703738821811, 703753439735, 706559190471, 706565510739, 706565576275, 706565580231,
+    706569343468, 706570983602, 706570990900, 706578919602, 706578927241, 706691585605,
+    706691585625, 706691605959, 706825624965, 706826909740, 707042511916, 707247346867,
+    710430762028, 735120361093, 736912132709, 736999347609, 737234106532, 737268084900,
+    738851202503, 738870306247, 738988167347, 739152793764, 742142707109, 757090362862,
+    757400217241, 757412694405, 757601438085, 757601450085, 761560936627, 761701443225,
+    761774393523, 761896576164, 761907166675, 761908202540, 761959876051, 765993196723,
+    766093998181, 766225556935, 766225563219, 766250493395, 791671088756, 791955440852,
+    791966693619, 791970626201, 791970889299, 792022230471, 795730001555, 795730038963,
+    795781413107, 795822176403, 795952304292, 796058392179, 798918629554, 799046555826,
+    799050750130, 800344908997, 800547280499, 800583984756, 806995833335, 806996255216,
+    806996806708, 809652200903, 809924606195, 875823732102, 903455214309, 1169779308708,
+    1178307536051, 1189322198675, 1203804480627, 1205997282759, 1206000395719, 1206000402009,
+    1206118431379, 1206334399943, 1211488740807, 1224390791332, 1224391052947, 1241551349230,
+    1241568820691, 1241855413412, 1241855413427, 1251231770094, 1260621792485, 1260756031045,
+    1260760213093, 1291161437285, 1312284091847, 1312427378309, 1327331640901, 1327332015598,
+    1348155442821, 1359530595796, 1519867187469, 1521742157268, 1525219905700, 1525240871013,
+    1533490431621, 1534823179949, 1552031323604, 1552036799667, 1552170452435, 1563780392114,
+    1590649562606, 1596104691876, 1596106149028, 1596106149043, 1597150510771, 1601726653895,
+    1602348174003, 1650966566356, 1666499793587, 1666616731079, 1666859448421, 1666859501012,
+    1666960543908, 1667052653612, 1720457954905, 1721486677108, 1725686228417, 1726221564563,
+    1739749380403, 1772929233060, 1772936078791, 1773070321108, 1773254510213, 1773471316069,
+    1774441610489, 1774441676217, 1795704890483, 1808363180196, 1808363824583, 1808364348910,
+    1808504885427, 1808703887155, 1808794736261, 1842815127843, 1842825733785, 1843057971364,
+    1843057971491, 1856814221701, 1891469039219, 2237281149996, 2248574014088, 2254089269657,
+    2255145647539, 2255534761139, 2372621605548, 2378655274579, 2378655278535, 2385963812427,
+    2394630954163, 2524620833049, 2612526384235, 2627963262535, 2634077945480, 2730908240243,
+    2730915151429, 2737376527940, 2741483378116, 2818678593171, 2819454542894, 2822912491246,
+    2822912542324, 2822922053063, 2827577755092, 2833642489284, 2833642522228, 2833714432179,
+    2930648594675, 2933699191854, 2942729525657, 3345902601861, 3345962108499, 3346970251442,
+    3347391487443, 3348033319076, 3348070794885, 3352396738969, 3352526132270, 3352912236773,
+    3354416094885, 3354643286060, 3483388937861, 3483388946073, 3486059668659, 3490333374873,
+    3490341659812, 3574901946597, 3574939827667, 3574963810791, 3575091679410, 3578894100084,
+    3579227243923, 3579227787865, 3579539075252, 3583483592164, 3583483909587, 3589635704453,
+    3593062724659, 3593258438021, 3615341335173, 3629302201811, 3712583240748, 3712583548397,
+    3716272928869, 3815417456110, 3821927016133, 3827223797413, 3827223875748, 3827223876082,
+    3827966617031, 3828327321778, 3828331532452, 3828335923364, 3828335923365, 3828341679769,
+    3828348298868, 3828348298905, 3828427990195, 3828427990510, 3828428121543, 3828432377300,
+    3828432381383, 3828439098836, 3828439240868, 3828439352788, 3828442666452, 3828442834565,
+    3828442904723, 3828449154643, 3828449158599, 3829069854884, 3829077282980, 3829107664366,
+    3829119701156, 3829174244820, 3829174359621, 3829174711460, 3829177552531, 3829187323374,
+    3829438468260, 3829438468594, 3829604335283, 3829606600371, 3829610452563, 3829622461556,
+    3829623330387, 3829635600548, 3829635791012, 3829635791026, 3829644334548, 3829644350628,
+    3829644350643, 3829653343891, 3829707395236, 3829707395250, 3829711098020, 3829711441060,
+    3831968865556, 3833811502725, 3833867653284, 3833867653529, 3834774168691, 3836969398770,
+    3836970869939, 3922433719763, 3922434115763, 3927350781422, 3927354484333, 3933774528068,
+    4040026444185, 4041177732691, 4041177737029, 4447679364787, 4453916789939, 4455198758483,
+    4573388651987, 4573675703460, 4574445359268, 4576470238676, 4576470738629, 4583035551411,
+    4583055345828, 4583852221895, 4584310899833, 4584310900371, 4587078178373, 4587207661012,
+    4587207665095, 4590366132388, 4590366132403, 4590556091987, 4590556095943, 4590567197061,
+    4590789002885, 4590936777892, 4591491622382, 4591491622597, 4591507121605, 4593648386212,
+    4593648386226, 4593771226606, 4708607970611, 4713933772244, 4713937491348, 4721425884654,
+    4726783092206, 4726783092421, 4726783098451, 4726783098457, 4727794354405, 4727802346131,
+    4727802369625, 4727808576676, 4727808576691, 4728207578707, 4728234763428, 4728357850291,
+    4728375512723, 4728378951844, 4731093755545, 4731228700115, 4917382265491, 4927718198318,
+    4928529808851, 4938621486227, 5137193076357, 5617193502821, 5617229407347, 5617229407411,
+    5645348185132, 5657648047598, 5657648053843, 5710330603205, 5710464456148, 5915365653971,
+    5915365853228, 5915983619566, 5919984780933, 5930468251205, 5950214944889, 5954556181971,
+    5961021896748, 5961735769132, 5961833813171, 5961833813587, 5982234728005, 5982341517490,
+    5982341629157, 5986427508307, 5987232753095, 5997562766515, 6104277106131, 6104541468116,
+    6170977379372, 6171904058984, 6172183679140, 6172183679155, 6254970851492, 6259471367321,
+    6270003848686, 6323711714759, 6325593839060, 6325598299630, 6325601412805, 6325683035315,
+    6325837899207, 6325838390766, 6325838390981, 6327683917294, 6327683917509, 6328014218734,
+    6328168008883, 6332514220133, 6339420104135, 6339420595694, 6339554813637, 6339559040613,
+    6339775740068, 6339790710215, 6339790743022, 6339981593764, 6343849289159, 6343849780718,
+    6343849780933, 6344276350361, 6647134671139, 6655574331571, 6770635908551, 6789950801299,
+    6919869244871, 6921388139564, 6921388139975, 6921661982151, 6925819708517, 6926982784179,
+    7125769889223, 7131869876398, 7131964165779, 7132044480686, 7132231116270, 7216872601701,
+    7217061019211, 7217091978853, 7221094168677, 7221506390137, 7232142443749, 7333778603475,
+    7338431455396, 7338431501893, 7744234529971, 7750408414663, 7752690247111, 7883581701369,
+    7883599163801, 7883599171748, 7883599171763, 7883599172082, 7884096320558, 7884740018457,
+    8008571965490, 8235786905031, 8316286710169, 8316286718116, 8316286718131, 8316675984428,
+    8320614447347, 8419815149733, 8424163196395, 8843756803246, 8844968470085, 8845627928723,
+    8848175211975, 8848179402355, 8849917991090, 8858422623923, 8969112565939, 8985126424883,
+    9111304998169, 9113128181012, 9324880516724, 9328843731353, 9332437157267, 9334680731012,
+    9659987177763, 10038903344172, 10356412155525, 10359869445588, 10359983965652, 10360070982820,
+    10360081556935, 10380045330117, 10380168575077, 10380168575635, 10380287026631, 10380287518190,
+    10380287518405, 10380384998516, 10380471487652, 10380471487667, 10381241143460, 10381241143475,
+    10381241143794, 10381454134561, 10381644408302, 10383255021038, 10383487804910, 10383508289637,
+    10385417883812, 10386985234841, 10386985242788, 10387549988334, 10393875682772, 10395609277619,
+    10397229393390, 10397584314866, 10397714624676, 10397714681011, 10397714698649, 10397723285125,
+    10397765646437, 10398291527301, 10398291535513, 10398298908313, 10398298908357, 10398298940910,
+    10398302654099, 10398302667877, 10398303192467, 10398303200439, 10398735684709, 10400446424558,
+    10400446430809, 10400451667399, 10400451673683, 10400585517445, 10400779937223, 10564950173166,
+    11191791785561, 12293353031827, 12592554873061, 13243685897733, 13243788598451, 13373637002841,
+    13504527869593, 13506130289710, 13506130289843, 13506781488583, 13510008006021, 13511183246791,
+    13524455073223, 13524466738277, 13525038707097, 13525142518049, 13527187864683, 13712811670995,
+    13717374379123, 13724812989573, 13726031185492, 13732406396353, 14331510462041, 14335588219059,
+    14336006968453, 14338165351891, 14343179222617, 14347651417537, 14347713258951, 14349672678803,
+    14349672851097, 14351173559987, 14467017745797, 14467183748551, 14468941030515, 14468941031021,
+    14470048621929, 14470050265267, 14481163270308, 14484886305427, 14486489769415, 14486494190770,
+    14486971229281, 14487194320325, 14606730378452, 14606730495685, 14611010692590, 14618224907845,
+    14618243765843, 14618396835457, 14813522961863, 14813528904178, 14822103756850, 14822103756979,
+    14824403093668, 14829047129753, 14829053058227, 14830847185060, 14832086590931, 14832851139219,
+    15030543499308, 15035912193491, 15441669391461, 15447455573701, 15449720926617, 15451454231026,
+    15568371025497, 15568371033753, 15574868508243, 15590311903410, 15705674129057, 15710206436549,
+    15710206461509, 15922834231460, 15924147493172, 15928565859956, 15928566453876, 15928663450670,
+    15930204077427, 16128862882860, 16136806213102, 16572302894789, 16582912189895, 16585334640025,
+    16599028645331, 16599698974151, 16705458382533, 16705462253811, 16705580729747, 16949672459731,
+    17048404633031, 17048404633070, 17048404639315, 17060128275091, 17114645254721, 17115761391717,
+    17118714449331, 17118714456228, 17118714456242, 17188646528613, 17234199468211, 17254566055076,
+    17254576332052, 17298168062256, 17630137394631, 17636700259724, 17636700502259, 17641632151843,
+    17642275749477, 17643912365163, 17645914621448, 17645920506034, 17646056252871, 17646553706905,
+    17646553772211, 17646554326510, 17647590120626, 17647609038995, 17648305192185, 17768583416099,
+    17779063923891, 17779334436225, 17783418312868, 17783518777753, 17783529747620, 17783529747634,
+    17783749748171, 17783749809620, 17783758409892, 17783965812115, 17783965825196, 17786079680173,
+    17883857527280, 17894554575918, 17904935850162, 18005682984404, 18005893981382, 18006254537139,
+    18120790281260, 18120892360174, 18121311768754, 18127015773486, 18127587356975, 18127599478419,
+    18128306486739, 18128657500307, 18129240073260, 18211857009708, 18211857009843, 18216136091079,
+    18216140772761, 18216140776942, 18216173818020, 18216237222052, 18216279652473, 18216568563143,
+    18216671323205, 18216673300644, 18216673300889, 18216677152212, 18220762867097, 18220798230572,
+    18220798230917, 18220815780229, 18220978738771, 18221073044709, 18226836284910, 18226873521733,
+    18226874010788, 18226874010803, 18226874011122, 18226923804243, 18226923808199, 18226974674418,
+    18227021264293, 18227108368548, 18227108368882, 18227213571540, 18227213739463, 18227220063687,
+    18227220063726, 18227320685971, 18227421941395, 18227426478259, 18227443912868, 18227454393747,
+    18227454961157, 18227515233875, 18227515237831, 18227515559091, 18227515729390, 18316300232345,
+    18316300755108, 18316300755122, 18333177007268, 18333177007283, 19414738216100, 19414738674867,
+    19414951053721, 19419279703507, 19830167709166, 19964203679187, 19964494467363, 19964735464903,
+    19966407153235, 19966407157191, 19966414431726, 19966414437971, 19966548284884, 19966740342597,
+    19966746596804, 19966751544915, 19966751548871, 19966755784868, 19967071626695, 19968011412974,
+    19969637267557, 19969637680531, 19969637688775, 19969767159909, 19969858457764, 19970576754119,
+    19970846771250, 19971241462169, 19971241463972, 19975947730387, 19975947737267, 19976083781733,
+    19976202534355, 19976202534579, 19977010090162, 19977010095559, 19977493055877, 19978180437447,
+    19978232301957, 19980591670727, 19980710712915, 19980710716871, 19980797711828, 19980807722085,
+    19981972132004, 19981976282567, 19983596469554, 19983715448933, 19983715449491, 19983731656148,
+    19983935016115, 19983951319204, 19983962149028, 19983962164403, 19984126977479, 19984526218835,
+    19984665945582, 19985096431660, 19985096431780, 19985206814151, 19986938308039, 19986952535507,
+    20115735689395, 20323161395379, 20928915514469, 20938705479150, 20946736260741, 20946877621412,
+    20999640262131, 21002562744484, 21002562744499, 21003646936692, 21013300979143, 21013446927815,
+    21016768828997, 21064200758727, 21066258974297, 21066350724697, 21075576104391, 21075576104430,
+    21075576104645, 21078199641797, 21078228798643, 21079751970980, 21080376248498, 21081483578547,
+    21082165398937, 21088995518105, 21167282554437, 21175813192339, 21182269403521, 21182330033811,
+    21182497993907, 21207946253893, 21214231841177, 21222139766254, 21312841556471, 21388637734468,
+    21409646126259, 21409656356089, 21419727830483, 21420264662471, 21420264699059, 21420267804229,
+    21429345224308, 21429345818228, 21445955596697, 21445955596953, 21445955757171, 21445955757220,
+    21445955757235, 21450754511916, 21456957846574, 21457073064100, 21457266842900, 21459973055943,
+    21579066386073, 21579306505843, 21579463444627, 21579463702771, 21579666200020, 21579666531461,
+    21579683216985, 21594134329587, 21597297745187, 21597412304327, 21597425750291, 21597951514181,
+    21614869237924, 21615064196165, 21615081470053, 21618925053383, 21620032393380, 21626671932595,
+    21630005057107, 21630008512676, 21632158846116, 21632351157843, 21633218760868, 21633219104932,
+    21633348974756, 21682950899140, 21691333092807, 21764226262701, 21764890527365, 21765426433331,
+    21765426434339, 22165535886380, 22165535901349, 22175100976581, 22175100976601, 22175103958533,
+    22176539398323, 22176543082073, 22177539280037, 22181804705171, 22181972688473, 22181978908269,
+    22181978908276, 22183104910804, 22183113309657, 22188474744179, 22271084734068, 22271088606789,
+    22271118461619, 22274886801011, 22281941203091, 22284625788292, 22288097805612, 22518700226661,
+    22609893852267, 22609921476171, 22609925907950, 22610271475283, 22610271485517, 22610271667845,
+    22610271813204, 22610525427283, 22610525431239, 22610525434034, 22614130739378, 22614130739379,
+    22614131512788, 22733784384915, 22866711064985, 23575249860772, 23575262791013, 23575262893106,
+    23581000454498, 23583981359268, 23647621359047, 23787015382195, 24226885117107, 24226891611603,
+    24237206808046, 24243246018739, 24243246605806, 24243250799795, 24280939286830, 24368759474565,
+    24376282617217, 24502402098222, 24515003950574, 24518513963417, 24714421896492, 24718256768601,
+    24718256772274, 24731685837986, 25336431558834, 25342631204453, 25344789291172, 25463151513778,
+    25465336729657, 25580159993221, 25610135179553, 25618523049262, 25619955567795, 25819335957164,
+    25819335960007, 25823642457715, 25823866767461, 25823877137509, 25823880166931, 25823898477701,
+    25913270347207, 27680667406393, 37918428411948, 38052761834905, 38052957922798, 38591912774021,
+    38591912786021, 38592012650885, 38602545702504, 38602700535909, 38602812302791, 38605485822116,
+    38609140454809, 38622676526745, 39180505327086, 39180513715379, 39634631009774, 39730202261548,
+    39739373233607, 39949223102853, 39949223499220, 40039416643027, 40110887376340, 40339897359539,
+    40344192993459, 40344326818994, 41997676105892, 41997676105907, 42004314622341, 42474633480339,
+    43140987332293, 43504979065491, 48635749999027, 48807036986862, 49548473962994, 49665002355347,
+    50625639648300, 51075350144494, 51266411177057, 51274476299443, 52830930123411, 53327997391257,
+    53331735132261, 53339502349491, 53339504019845, 53339504032403, 53345812514437, 53346145771699,
+    55087573667475, 55672650703916, 56733954643412, 56737841714644, 56738250274917, 56744144326820,
+    56744144326835, 56750930273774, 57638041949765, 57862982637012, 57867621770695, 57867642124389,
+    57881164129774, 57881164129989, 57881431560371, 58949031568430, 58970423486628, 58977855088110,
+    58977869178245, 58977869768389, 63962868918318, 71583400449476, 71957212173928, 71961729847417,
+    72133090805132, 75921735689881, 76143002109996, 76352918234156, 80793140759596, 83600836053593,
+    87598141351091, 90490714661985, 94121462713523, 107068883259556, 107068883259890, 107074826090785,
+    107103048046163, 107138265436339, 107203534399129, 107293191576755, 107345442579635, 114396862291108,
+    114396862291123, 114402933741139, 114403219376517, 114978007057875, 114984270016691, 115690922725555,
+    116163402057832, 118802663810212, 122471161517235, 122471164028359, 122471164028398, 122471164028613,
+    122471164034643, 122481107324563, 122506609034841, 122506612679724, 122506748470766, 122506749318612,
+    122506749547699, 122509699615109, 122509699894766, 122509701974405, 122510051162771, 122510055478740,
+    122510055708057, 122510055712199, 122510055712238, 122510055843481, 122510059288677, 122510165326483,
+    122510257015972, 122510267295333, 122530233472044, 122530235360711, 122530473551342, 122531445259731,
+    122531830441415, 122533456296037, 122533575833701, 122533579507876, 122542030988743, 122542030988782,
+    122542030995027, 122547534481572, 122547550688724, 122547550692807, 122547750971053, 122547775014009,
+    122547900731801, 122547909318277, 122547918120404, 122547945997780, 122547946005959, 122548339221959,
+    122548345312851, 122548345316807, 122548619224519, 122548619224729, 122548619230899, 122548907004402,
+    122548915361413, 122548921970852, 122548921970866, 122550632093140, 122550632457710, 122550636619246,
+    122550755141102, 122580658226821, 122623003697811, 122683764909550, 122684315411950, 122783020754375,
+    125517879256729, 129112489993925, 129280845653171, 129280968929965, 129317687584932, 146354837530055,
+    146354837530309, 146395155958149, 146451348460953, 146451348465134, 146652968658414, 146657771070919,
+    146697948811555, 146786501432788, 146790645151845, 146798217172436, 146804317988334, 146891285341639,
+    146891716240839, 146897794814116, 146928227891364, 146928227891379, 146996748359251, 146996748363207,
+    150675455070499, 150757965235801, 150845880711269, 150845999723161, 151085628308947, 151257058950611,
+    151287078725273, 151289419340964, 151289468429765, 151289553269938, 151289568286277, 151289675075748,
+    151289675827364, 151289759147502, 151289874458055, 151289874458094, 151303162536100, 151303512434119,
+    151308016375429, 157356232495268, 158035887558820, 177661609149797, 179749187259436, 180651141924243,
+    182734862596217, 189291710155820, 189291710363939, 189301940422233, 190778682283476, 191434932133028,
+    191434932133043, 191438286104046, 191454013212836, 191556855698900, 191950020318676, 192008208066149,
+    195345515943380, 197367816040857, 197471276139923, 197509877736942, 200159067252167, 200159067252206,
+    200298640486809, 200303102404039, 200303105545797, 202419002849381, 202419145588179, 202423559165396,
+    202485885360307, 202594758305262, 202865877629029, 202865877882324, 202870164694510, 202872823686599,
+    202873085677977, 202879411004910, 203003192982995, 203016698996206, 212318899799685, 212318899807411,
+    216747204027886, 217029520498992, 228231396074951, 228242130871751, 228335629772270, 230939923254451,
+    231088204501401, 231212522774832, 234680915310636, 252275173500359, 252275173500398, 252275173506643,
+    252311680590115, 252316954692652, 256817789965764, 263545180698725, 263545181083092, 266121174984174,
+    266259459987045, 269434084791460, 269434084791475, 269694062082227, 283194695259604, 287011735320755,
+    287020459066949, 287394632323250, 291620101792403, 292045413714988, 298596678717484, 298709783392403,
+    298709798668467, 298709798934707, 305012951098547, 309529309007155, 321244907119780, 321244907119794,
+    321244907119795, 331409594038931, 331422711037177, 331519486900325, 331519519656325, 331522271454702,
+    331522271454917, 332161450563763, 332172150314629, 332175087609287, 332175090420101, 332199716595143,
+    332199716595182, 332199716601427, 332199854816947, 332200362005548, 332206532305966, 332213158224940,
+    332213158225075, 332264160673235, 332264160673459, 332272265268388, 332272265268403, 332383527773893,
+    332550393964014, 332550393964229, 332722698069486, 332726867994055, 332727145124019, 332727447572978,
+    332727447885268, 332728299562478, 332745328873636, 332745684930724, 332745685372083, 332745694355760,
+    332745699624581, 332745702414067, 332759541910692, 332759541910707, 332814453478868, 332818762311150,
+    337078933661166, 353700861781524, 369077748377197, 369077748377204, 389022409674798, 397352562726483,
+    423397407997529, 423797948727475, 427748865188144, 427960886003333, 432491807915492, 432565082793454,
+    432571577317555, 432801238898245, 432805164754414, 446132650497607, 458619272466721, 458635098033202,
+    458821277914157, 458821291260068, 458978699417044, 459170845394500, 462944104323756, 463006112975916,
+    463006112992691, 463041600300526, 463042170725870, 463343406653744, 463582747043437, 467415368744389,
+    467717826487981, 467783800923315, 468000744721673, 474032924933715, 474380899001799, 474587109926382,
+    474593420414341, 474784377128613, 480920688824609, 485559124672179, 494378097357209, 494378098074757,
+    494446535386606, 498791180772807, 498889851031730, 498889980909139, 509530695411182, 530296023360691,
+    530313692633267, 530386821719534, 531168916650028, 531190282593774, 531190367041637, 534578583351705,
+    545548948258259, 545924276954606, 547798862603719, 547873861185945, 551559754978772, 564605195685235,
+    564669267886355, 564669456193107, 564681128711636, 564689721012274, 564722883860051, 569069391185125,
+    569069393290734, 569072951928263, 569076195969068, 569080268039662, 569086710519252, 569086905987481,
+    571800170898611, 571933394647534, 572068692738329, 572283428603400, 572625746178457, 572625746429395,
+    572625759124729, 579882334009635, 580015336531609, 580015336596974, 580083290642021, 580116052289006,
+    580117490946212, 580238891787732, 582917562181102, 582919590688869, 582933482342564, 582933545625031,
+    582936766850503, 582936766850542, 582936902159769, 583065543389363, 583067120575667, 583074337430707,
+    583259952695475, 583259953178055, 583259968349639, 583259968355923, 583261562217966, 583261562218181,
+    583263189575150, 583264680457394, 583264680457395, 583265453133988, 583267467797998, 583267467804243,
+    583271042039251, 583273925977267, 583274261521902, 583278205216199, 583278205216238, 583278205216453,
+    583280497894444, 583280503340499, 584703166960217, 584703173606649, 586121624163923, 586121624167879,
+    586531043972564, 586661664236999, 621271623443911, 621274143007923, 621401727174084, 621760995442131,
+    638871534602629, 638871534602649, 638929545116307, 638935690963108, 638935891097747, 638936049563891,
+    638938831791598, 638939377051079, 638976365215187, 639028392561828, 639028392561843, 639035470652910,
+    639058456221299, 639067096271012, 639076289586670, 639079726851566, 639079726857817, 639230327592345,
+    639230453360110, 639244781102574, 639264621627781, 639268739532964, 639382765321817, 639385526778515,
+    639385847106724, 639388640119854, 639389232932334, 639423108228551, 639474512011442, 639479412996197,
+    639485622232558, 639486442219205, 639486788769236, 639486788773319, 639490621769172, 639491179139236,
+    639513723835860, 639577943057902, 639588701447662, 672082007827911, 672116701960483, 672116701974163,
+    672425631654388, 674126869701811, 674418435341779, 674552063071641, 674552063075822, 674709705758164,
+    678654280124595, 678862943102116, 678868303881710, 679108472520147, 685732486775915, 686270579091060,
+    690549318400659, 690549455001177, 690549459395699, 691113527846067, 691117624008878, 691134448453676,
+    691134448453796, 691134448453811, 691672442349253, 691675814536686, 691675815617991, 691682054277298,
+    691682106025454, 691682120734164, 691682240923225, 691682607041715, 691682615645829, 691699302636204,
+    691805720188372, 691841036592583, 691841036592622, 692081770745011, 692148565757426, 692160157881812,
+    692160272406099, 692160272410055, 692229083080135, 692231142314148, 692263011853806, 696665351704867,
+    709297148372014, 709297148843187, 709297154964729, 709602959209096, 709603433752046, 709823325064851,
+    712669935327411, 712674829881522, 713018783801753, 713107433502884, 713118828478132, 713219129779603,
+    713219142627713, 720921469294036, 723516603272563, 723517487237491, 723517629054419, 723528684480020,
+    723528686785580, 723528690836974, 723528693371044, 723528693371378, 723536813893063, 723652208409235,
+    723664591011507, 752763249759641, 754408401708487, 754408408876484, 754408408890852, 754408409312430,
+    754463087382692, 754598023898777, 767533583552558, 775577814050286, 775783891385811, 779800303186099,
+    779800303707182, 779800303773166, 780246921447001, 784145535374949, 784480126418387, 784614366258841,
+    784614962111982, 790653102851673, 790653694359596, 790973650082990, 790974256186764, 790984216712787,
+    797573466065285, 810765809882707, 810977921213619, 811033254510054, 814820848440915, 819279611630766,
+    819279625262116, 819552961631859, 819832100543532, 902956320872737, 1234944411641011, 1235281364780677,
+    1235281451099300, 1235286425542041, 1240564466357716, 1244045577982181, 1250876586599918, 1278375151975059,
+    1283548396042899, 1290876149470676, 1291018458207827, 1291018458211783, 1343925635393006, 1344979152261166,
+    1392294897538629, 1570294201984709, 1634207326111321, 1640784126333092, 1706864129222126, 1706967597225428,
+    1707066000461988, 1707077183768197, 1707077442897541, 1761748945872366, 1779059446420948, 1815486548589203,
+    1815610934868627, 1815812618462702, 1816029768760787, 1844417342392611, 1851615444384403, 1852197252152787,
+    1887053551379635, 1887291813703859, 2290668814383251, 2309674672362884, 2429564524081561, 2449320171673171,
+    2585211733025971, 3426204264310254, 3426204264316499, 3426390222972398, 3566990272374254, 3566990280762547,
+    3574109859579525, 3660699593319879, 3676085715913196, 3714276310787566, 3716686639898928, 3801685241926803,
+    3919077248895365, 3919077248908755, 3919837807650286, 3919981842565509, 3920215951064531, 3920215978195603,
+    3920221880067251, 3920228657497733, 3920228658062515, 3920310388270789, 3920310396632531, 3920314758735342,
+    3920314758735557, 3920314758741587, 3920318776878574, 3920321898926244, 3920325462599150, 3920328224515566,
+    3920331930215918, 3920967403898501, 3920975153642963, 3921006248310828, 3921070601473203, 3921074544256455,
+    3921225084184046, 3921344991628980, 3921344991641043, 3921516791736005, 3921517261011045, 3921521103414727,
+    3921521622038649, 3921533098184883, 3921533379852947, 3921533400633508, 3921534271928441, 3921534271928979,
+    3921534301906414, 3921555798577196, 3921555814920601, 3921565024134599, 3921565024140883, 3921565291565220,
+    3921565291565554, 3921565503067731, 3921565503071687, 3921565513337465, 3921620226979941, 3921620238646739,
+    3921620359100517, 3921620372851077, 3922513706493422, 3922513706493637, 3922581063258276, 3922581063258291,
+    3922581063258610, 3923936118329508, 3925822978794990, 3925880477105619, 3925880759526894, 4683234018993646,
+    4686443150884307, 4694338656805155, 4694346226534021, 4697168045849235, 4700534934742510, 4700729434056174,
+    4701109538661870, 4701119439316462, 4701703292528071, 4703318937306564, 4703895947744724, 4827068182760627,
+    4827068182778265, 4834740105885740, 4840225892803763, 4841262989752499, 4841265704638035, 4841275982659027,
+    4841716206675438, 4841847029114350, 4841856524013732, 4841856524014066, 5035399439844953, 5057148401886663,
+    5793431600740396, 5847378537682329, 5847515603095961, 6057334724994713, 6057334731646067, 6061857862723225,
+    6062064415679982, 6125917713909924, 6125917828261319, 6127014156604884, 6129212642989524, 6130101768496583,
+    6130926334940628, 6135328810636756, 6144262658116787, 6146599082694100, 6251046031140525, 6319080836477337,
+    6320029756399780, 6405090152070611, 6405142277699685, 6475480787723758, 6477412658821164, 6477658512364953,
+    6483032265768403, 6491703625799237, 6491708084128932, 6491708084128947, 6491708092234387, 6491930512467438,
+    6491945679070702, 6492141152157139, 6811587748439495, 7183943838607001, 7306740152712659, 7394822543484083,
+    7509789289948615, 7509803372335148, 7509821227640263, 7514553810467059, 7514758436011589, 8072805552012755,
+    8433445794658963, 8516203091468466, 8516203341029554, 8531847465193650, 9331843257356452, 9556415649031833,
+    9891841301429701, 10279837028361671, 10569248411799716, 10591846163686894, 10604966047258009, 10605107009431022,
+    10608506312282276, 10608623580828057, 10608723510072788, 10629514182329989, 10630267578488276, 10630411584177555,
+    10632019925640901, 10632812601943534, 10632812601943749, 10634000940055187, 10636272888764595, 10641612606848467,
+    10647126338223571, 10647131116938734, 10647268643972590, 10647278322329070, 10647278322335315, 10647278332328595,
+    10647850523960775, 10647850523960814, 10647855699301844, 10647861766792686, 10647861766792901, 10647861917787591,
+    10647862285357220, 10647862334563372, 10648305341146567, 10650062507181701, 10650200393956819, 10650398651487700,
+    11810487948070547, 13694747367056878, 13694747367057093, 13694747367069253, 13828636538447027, 13835451942346004,
+    13842082649390547, 14680070653318612, 14682281320326599, 14682281459365989, 14685646421107813, 14688004358166085,
+    14692058384434277, 14694154078135411, 14814396154287572, 14817331209616851, 14827449059946785, 14832523576223333,
+    14834902016343289, 14974912015155721, 15186735456028228, 15186989453258931, 15942011930092953, 15946754312250862,
+    15960791652022419, 15964475233015379, 16304982253157843, 16524089562216492, 16972378295025107, 16979949933700590,
+    16998089043000787, 17457566344263724, 17469576159110809, 17531900408767982, 17650030313842119, 17650035007301063,
+    18062969901884462, 18070071059940820, 18070071059940997, 18070076505301296, 18205907411936750, 18210334461442149,
+    18210438271010195, 18210568577269203, 18210780991596185, 18210781765707461, 18301873742587333, 18306191625337011,
+    18313069715308819, 18313069715308825, 18438590553531886, 18555689248261587, 18560490771103187, 18563385842410951,
+    18563717387396761, 18564341835018649, 18567644627480754, 18653361989795283, 18653426902043827, 18653637191861849,
+    18653766200468974, 18664279751665305, 18664318501697779, 18664336118945236, 18664369990974931, 18664469774636627,
+    18664469774640583, 18664469915346629, 18664673345255468, 18664776391075310, 18664779272554073, 18664880067978949,
+    18710501342726435, 18755891429516782, 20445942110627310, 20445948515127460, 20446060065756628, 20449135060893139,
+    20449458212413604, 20450551259250131, 20455624711480985, 20457558027319397, 20460125866595796, 20460134452569582,
+    20460336856912036, 20460436483835347, 20461543709119956, 20463184384366163, 20463202770494958, 20463324620268588,
+    20463539911441875, 20463570929729113, 20463577240615571, 20463577256462725, 20463699896613523, 20463714811127278,
+    20463717732460014, 21506975773335856, 21517620212717746, 21517620212940435, 21571943142073396, 21584076433204889,
+    21716945071080916, 21723785724214739, 21860087110247470, 21960658530913939, 21960658530920612, 21960658531263667,
+    21960670333022258, 21972042818101552, 22097582700661804, 22133316918027758, 22133626065173971, 22133825736873555,
+    22133843425895468, 22138913170963923, 22148754104231406, 22148754104237651, 22149125052218003, 22151396554057159,
+    22152549350017413, 22211949691798980, 22287247900026350, 22707289426828466, 22707309880065491, 22708769378686533,
+    22708780116026777, 22714168018347502, 22714168032771321, 22805505584172076, 22805590763557155, 22819437872096711,
+    23069487017409171, 23152564129740844, 23152917820876270, 23152917903360659, 23152917990688932, 23152918187877870,
+    23152918229831844, 23152918322025940, 23152918427096108, 23161763426258418, 24138336067160453, 24139969586313881,
+    24141068679763396, 24152047623964249, 24155893991154852, 24158094317134917, 24357903944787438, 24966410047600947,
+    25092762617140805, 26234627217393043, 26443653679031790, 39529006435706311, 39529006799364260, 39698062923446931,
+    39809458495429796, 40028050771197395, 40683727115825561, 41000180446840996, 44553436721236012, 50111378643782700,
+    50249414463510707, 52301206291650004, 52504514383985913, 54619652135108051, 54622963111213715, 54626112014788078,
+    56409675435497029, 56929902285470355, 58106003790806483, 60844088413791897, 82274581680800025, 82723189874599577,
+    92852798168376775, 109638536457928147, 109708355795822062, 109776419224691891, 114371515506544819, 117143628273000752,
+    119003864863745518, 125410471956263091, 125410471964651699, 125434809844809171, 125446910434064562, 125450066153055726,
+    125450072279530963, 125472199945954759, 125474259247146439, 125474381654271020, 125474396941460974, 125483039732737689,
+    125488552352353459, 125488552352371097, 125488553455658478, 125488553455658693, 125488675308996997, 125488691905253785,
+    125488890176917668, 125489059141920238, 125489068820276718, 125489096701912558, 125489647411856985, 125489786092440985,
+    125490089330091463, 125490089330091502, 125490089330097747, 125491847636695084, 125491851889878510, 125522594024269294,
+    125626335321439699, 150219079249088676, 150219079249088691, 150309377467174956, 150417117911760339, 150435505237179859,
+    150524670327831187, 154376156401444019, 154466181848900652, 154466303716500659, 154917968614663347, 154918457267671204,
+    154920415672075865, 154939408768443886, 154939408768450131, 161828748860098949, 164430920562028953, 196039741181956385,
+    196189642718100115, 196616408784119239, 196630252029941426, 196691170646211219, 202240952204797383, 207215385207160275,
+    207734154979491283, 207734516025575603, 207734658692130247, 207734658951499820, 226802914898849971, 240313707914724755,
+    258367160924277804, 269870265429086252, 293900064821745235, 312333261916939310, 316958012424358956, 338215949177595374,
+    339472201993037255, 339472328566291923, 339479152322329235, 340144453834559652, 340147289711910297, 340168562511624293,
+    340173170693681561, 340252993818891732, 340712312817722862, 340712596607122899, 340712906314530259, 340712906634514476,
+    340731382239745068, 340731382377658469, 340731576537365971, 340731581970954341, 340731589472585349, 340731595914356206,
+    340731599147116014, 340745770917045742, 340745770917051993, 340802000229814436, 340802000229814770, 384575739971380718,
+    433558945789453491, 470016139461314724, 470016139461314738, 470212930500332588, 474060676937202323, 474727872523980846,
+    485413708866659822, 492520849385334425, 510296137992027603, 510357291277762020, 510812851768006259, 510849033846523332,
+    522005455839045102, 543358397878418899, 543916970649629081, 543938849376024620, 559160394054772206, 560946035063137774,
+    560946035298018798, 578242273918106259, 578242273918111908, 578242274316568985, 578242448169641491, 582598906314012961,
+    582730702766148787, 582733986136109465, 582744991731083428, 582745016502638771, 585523375006694649, 586018230889881778,
+    586018230889881891, 596766131073038514, 596922854463350405, 596923885933962734, 596923950711842286, 596923955073918446,
+    596924076923692076, 597259839711422105, 597261506124953644, 598736042967246452, 600188525744537043, 636184722432206533,
+    654273363754596396, 654379060257935858, 654404707000395246, 654571855229329712, 654730779421189575, 654731107437782510,
+    654731107437782725, 654769398691838611, 654822488655838675, 654834116832466329, 654838967438720467, 686353696908565550,
+    686387285628429806, 686387285628436057, 688223224746747411, 688563846806967891, 693609499101107795, 694942242274588773,
+    702741072989464007, 702741078250402201, 702898323846473369, 707112601401824851, 708265238484111525, 708282423595116014,
+    708282491631784345, 708282614705366195, 708300085899473305, 708409057472893337, 708772001670975532, 708848731235072101,
+    726320286683866291, 726320413525750051, 726680620117969075, 726896256930317715, 729634115772163527, 740893370268040659,
+    740893375268434099, 740893382012091859, 740893383353542126, 740893386304829561, 772426306517526692, 772558114776323540,
+    772708376472331443, 798906464178152942, 1264583070541293209, 1264928117535417838, 1265024559415436782, 1312005774312002034,
+    1322002901204637140, 1607981262832342425, 1673638601332800147, 1748047301527082393, 1805109613935904812, 1932342836806165998,
+    1932586355514192281, 2632786613785600291, 2647699978141973753, 3659888496209438190, 3748596104736024083, 3748755332829341860,
+    3803418995925126323, 4013130665395103214, 4013130665395103429, 4014301133890066003, 4014314145277683182, 4014397914294396569,
+    4014409624500616659, 4014409635366307417, 4014416089628387013, 4014419896541100076, 4015070621592069614, 4015180333310420462,
+    4015225342461982764, 4015631195474171507, 4015637609888490990, 4015644485661369838, 4015664311565952494, 4015682858562928083,
+    4015683085657547820, 4015739260476112339, 4020102154216940999, 4807010535970842094, 4814544171540555246, 4816789450490597420,
+    4958051362141741220, 4958061080590204371, 5156249026401281518, 5987715622586750579, 6291725081091937748, 6292168064958125651,
+    6294117460678758444, 6471710470553638356, 6652451602702992985, 7690024232898930329, 10822910373683051987, 10882403776910886533,
+    10885394000371995033, 10888000104390178860, 10902794010167131603, 10902803091427932204, 10902813002064967724, 10903410893724825644,
+    10903411172707712467, 10905664007354066414, 10905664007354072659, 14165061770250163502, 15040516462762071635, 15040516462762075591,
+    15046070170113200787, 15172965985924092974, 15333742307214278323, 15533238683733114323, 16704174586849443283, 17888845986929452211,
+    17950273122020408787, 17950273129536601555, 18503471225622890073, 18503752765379585479, 18503752765379585518, 18752583388476216915,
+    19009246604694267059, 19096516194337232467, 19101007928398325230, 19101566422778953171, 19112368195998516627, 19159553592742153260,
+    20357828539615684078, 20362590634379355717, 20946299367338550803, 20954847370368591303, 20958042569036990041, 22100609759882367474,
+    22238151752786858393, 22464246986520449188, 22487714504013129198, 22627865089887438292, 22646542303522923975, 22665037555043712467,
+    22665055668116959641, 23242249173883718700, 23708587933041305070, 24720454327590356613, 24720454742064637383, 24723058421455787417,
+    26134887336024352409, 40477699761133370835, 40477982504221288089, 41984184777984058862, 41984184777984059077, 41984184777984065107,
+    42304092838548388499, 55937505157716426195, 61834614895780963822, 112486741802485461042, 119960170650538725667, 124573622007387268590,
+    128458052648885861843, 128482259890946227667, 128485770665933454803, 128500403516431711699, 128500796561326323756, 128643268934941980773,
+    158638814645332878830, 336849699727960843758, 347619534840861959662, 348418790154028340805, 348909151366581724654, 348981248235330125267,
+    422536026194414550605, 574408740145171249196, 599575935996425178156, 651450513267701890515, 669972840943692948974, 669972883245398369774,
+    670136831139638814190, 670444318127289935342, 670444318127289935557, 670550499539767666329, 711845030853988765081, 719606864128420134355,
+    725770360366540395988, 725894737101367682713, 758674817062320874990, 758674828057672033774, 3838725460817239221363, 4111544538047152793241,
+    4111590611114571120083, 10020628095599380145646, 11164480524599770621422, 11165092755174221459865, 19186429951885605701011, 21439130910198174367187,
+    21454218180073277930963, 21454218180073277937843, 24293968308480052438471, 122839214746151870408174, 686643711528722090304691, 742680090542122433396313,
+    780216532249947539568377299,
+];
+
+/// Whether `key` is in the table, by halving at most 64 times.
+#[total]
+fn everyday_key(key: u128) -> bool
+    ensures { result ≡ specs.search key 64 0 8383 }
+{
+    let mut lo: usize = 0;
+    let mut hi: usize = 8383;
+    let mut fuel: u8 = 64;
+    while fuel > 0 && lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let at = EVERYDAY[mid];
+        if at == key {
+            return true;
+        }
+        if at < key {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+        fuel -= 1;
+    }
+    false
+}
+
+/// Whether `key` is in the table. A yes is given only for a key that is one of its entries, and
+/// for every one of them.
+#[total]
+fn on_list(key: u128) -> bool
+    ensures spec { result ≡ specs.listed key }
+    ensures listed { result ≡ true → specs.Listed key }
+    ensures finds_all { specs.FindsAll key result }
+{
+    everyday_key(key)
+}
+
+/// One more letter of a long key, for words of up to 24 letters. 2^125 means "not a word of letters".
+#[total]
+fn wide_step(key: u128, b: u8) -> u128
+    ensures { result ≡ specs.wide_step key b }
+{
+    let c = lower(b);
+    if c >= 97 && c <= 122 && key < 1329227995784915872903807060280344576 {
+        key * 32 + (c - 96) as u128
+    } else {
+        42535295865117307932921825928971026432
+    }
+}
+
+/// The same, with the apostrophe as a 27th letter.
+#[total]
+fn text_step(key: u128, b: u8) -> u128
+    ensures { result ≡ specs.text_step key b }
+{
+    let c = lower(b);
+    if c >= 97 && c <= 122 && key < 1329227995784915872903807060280344576 {
+        key * 32 + (c - 96) as u128
+    } else if c == 39 && key < 1329227995784915872903807060280344576 {
+        key * 32 + 27
+    } else {
+        42535295865117307932921825928971026432
+    }
+}
+
+#[total]
+fn in_contractions(k: u128) -> bool
+    ensures { result ≡ specs.in_contractions k }
+{
+    k == 4701044
+        || k == 4804164468
+        || k == 143801204
+        || k == 10074996
+        || k == 52607860
+        || k == 773438324
+        || k == 24882887540
+        || k == 8646736756
+        || k == 270121844
+        || k == 269630324
+        || k == 24623988
+        || k == 807097482100
+        || k == 3193716
+        || k == 119902714740
+        || k == 21182422334324
+        || k == 10093
+        || k == 323269
+        || k == 322956
+        || k == 10084
+        || k == 855305797
+        || k == 855305925
+        || k == 855305612
+        || k == 26728292
+        || k == 268147
+        || k == 20191091
+        || k == 316275
+        || k == 24309317
+        || k == 24309445
+        || k == 24309132
+        || k == 21749362245
+        || k == 21749362373
+        || k == 21749362060
+        || k == 679531379
+        || k == 780194675
+        || k == 24970336115
+        || k == 24395635
+        || k == 8904563
+        || k == 21749110643
+        || k == 12768115
+        || k == 27100556
+        || k == 1358708
+}
+
+/// Whether the word is on the everyday list: a contraction, or everyday words joined by dashes,
+/// with or without 's at the end. Only ASCII counts, and a firm number word does not.
+#[total]
+fn everyday_word(core: &[u8]) -> bool
+    ensures { result ≡ specs.everyday_word core.now }
+{
+    let mut ascii = true;
+    let mut whole: u128 = 0;
+    let mut key: u128 = 0;
+    let mut short: u64 = 0;
+    let mut st: u8 = 0;
+    let mut good = true;
+    for &b in core {
+        if b >= 128 {
+            ascii = false;
+        }
+        whole = text_step(whole, b);
+        if st == 0 {
+            if b == 45 {
+                if !on_list(key) || firm_key(short) {
+                    good = false;
+                }
+                key = 0;
+                short = 0;
+            } else if b == 39 {
+                st = 1;
+            } else {
+                key = wide_step(key, b);
+                short = key_step(short, b);
+            }
+        } else if st == 1 {
+            if lower(b) == 115 {
+                st = 2;
+            } else {
+                good = false;
+            }
+        } else {
+            good = false;
+        }
+    }
+    ascii && (in_contractions(whole) || (good && st != 1 && on_list(key) && !firm_key(short)))
+}
+
+/// A letter or a digit, ASCII only.
+#[total]
+fn is_alnum(b: u8) -> bool
+    ensures { result ≡ specs.is_alnum b }
+{
+    is_digit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+/// A mask that the earlier steps wrote: ASCII only, with a `#`, and no letter or digit but for an
+/// ordinal ending (st, nd, rd, th) at the end, straight after a `#`.
+#[total]
+fn is_mask(core: &[u8]) -> bool
+    ensures { result ≡ specs.is_mask core.now }
+{
+    let mut hash = false;
+    let mut ascii = true;
+    let mut n: u8 = 0;
+    let mut x: u8 = 0;
+    let mut y: u8 = 0;
+    let mut z: u8 = 0;
+    for &b in core {
+        if b >= 128 {
+            ascii = false;
+        }
+        if b == 35 {
+            hash = true;
+        }
+        if is_alnum(b) && n < 3 {
+            n += 1;
+        }
+        x = y;
+        y = z;
+        z = lower(b);
+    }
+    hash && ascii
+        && (n == 0 || (n == 2 && x == 35 && ((y == 115 && z == 116) || (y == 110 && z == 100) || (y == 114 && z == 100) || (y == 116 && z == 104))))
+}
+
+/// A word that is not on the everyday list becomes `[x]`. The punctuation around it stays.
+#[total]
+fn training_word(out: &mut Vec<u8>, w: &[u8])
+    ensures { out.new ≡ specs.training_word out.old w.now }
+{
+    let (lead, end) = bare_bounds(w);
+    let core = &w[lead..end];
+    append(out, &w[0..lead]);
+    if lead == end || is_mask(core) || everyday_word(core) {
+        append(out, core);
+    } else {
+        out.push(91);
+        out.push(120);
+        out.push(93);
+    }
+    append(out, &w[end..w.len()]);
+}
+
+/// A strict line, with each word between single spaces kept or hidden.
+#[total]
+fn training_line(out: &mut Vec<u8>, line: &[u8])
+    ensures { out.new ≡ specs.training_line out.old line.now }
+{
+    let n = line.len();
+    let mut i: usize = 0;
+    let mut ws: usize = 0;
+    while i < n {
+        if line[i] == 32 {
+            training_word(out, &line[ws..i]);
+            out.push(32);
+            ws = i + 1;
+        }
+        i += 1;
+    }
+    training_word(out, &line[ws..n]);
+}
+
+// ---- the whole input
+
+/// One line and its ending. In mode 0 the line is scrubbed. In mode 1 it is then made strict. In any
+/// other mode the strict line is made a training line. But for mode 0, whatever is written has each
+/// digit as `#`. Mode 3 never gets here.
+#[total]
+fn write_line(out: &mut Vec<u8>, text: &[u8], ending: &[u8], mode: u8)
+    ensures { out.new ≡ specs.write_line out.old text.now ending.now mode }
+{
+    let first = spoken_line(text);
+    if mode == 0 {
+        append(out, &first);
+        append(out, ending);
+    } else {
+        let mut strict: Vec<u8> = Vec::new();
+        strict_line(&mut strict, &first);
+        if mode == 1 {
+            emit(out, &strict, true);
+        } else {
+            let mut training: Vec<u8> = Vec::new();
+            training_line(&mut training, &strict);
+            emit(out, &training, true);
+        }
+        emit(out, ending, true);
+    }
+}
+
+/// Each line is scrubbed. Its carriage returns and line feed stay as they are.
+#[total]
+fn scrub_lines(input: &[u8], mode: u8) -> Vec<u8>
+    ensures { result ≡ specs.lines mode input.now }
+{
+    let n = input.len();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    let mut from: usize = 0;
+    let mut stop: usize = 0;
+    while i < n {
+        let b = input[i];
+        if b == 10 {
+            write_line(&mut out, &input[from..stop], &input[stop..i], mode);
+            out.push(10);
+            from = i + 1;
+            stop = i + 1;
+        } else if b != 13 {
+            stop = i + 1;
+        }
+        i += 1;
+    }
+    if from < n {
+        write_line(&mut out, &input[from..stop], &input[stop..n], mode);
+    }
+    out
+}
+
+/// The whole output for an input. Mode 3 is the core rule alone, over all of the input: a line
+/// feed is no digit or separator, so no number span crosses a line. Its contract says what the
+/// result is, and what follows from that. In strict and training mode no byte of it is a digit,
+/// so the core rule's no-leak theorem holds for it too, as it does in core mode.
+#[total]
+fn scrub_all(input: &[u8], mode: u8) -> Vec<u8>
+    ensures spec { result ≡ specs.transcript mode input.now }
+    ensures no_digits { 0 < mode → mode < 3 → specs.NoDigits result }
+    ensures no_leak { 0 < mode → specs.NoLeak result }
+{
+    if mode == 3 {
+        scrub(input)
+    } else {
+        scrub_lines(input, mode)
+    }
+}
+
+/// Reads until a read gives nothing, which is the input's end.
+fn read_all(mode: u8) -> Result<Vec<u8>, Errno>
+    requires io { specs.Transfers 0 1 io.old [] [] }
+    always io { specs.Own (specs.Scrubbing mode) io.log }
+    ensures io {
+        elim result [
+        | Ok input ↦ specs.Transfers 0 1 io.new input [] × specs.SawEnd io.new
+        | Err _ ↦ ⊤
+        ]
+    }
+{
+    let mut input: Vec<u8> = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = io::read(INPUT, &mut buffer)?;
+        if count == 0 {
+            return Ok(input);
+        }
+        append(&mut input, buffer.split_at(count).0);
+    }
+}
+
+/// A write may take only some of the bytes.
+fn write_all(mut bytes: &[u8], mode: u8) -> Result<(), Errno>
+    requires io { specs.Lags mode io.old bytes.now × specs.SawEnd io.old }
+    always io { specs.Own (specs.Scrubbing mode) io.log }
+    ensures io { elim result [ Ok _ ↦ specs.IsDone mode io.new | Err _ ↦ ⊤ ] }
+{
+    while bytes.len() > 0 {
+        let written = io::write(OUTPUT, bytes)?;
+        bytes = bytes.split_at(written).1;
+    }
+    Ok(())
+}
+
+fn scrub_stream(mode: u8) -> Result<(), Errno>
+    requires io { specs.Transfers 0 1 io.old [] [] }
+    always io { specs.Own (specs.Scrubbing mode) io.log }
+    ensures io { elim result [ Ok _ ↦ specs.IsDone mode io.new | Err _ ↦ ⊤ ] }
+{
+    let input = read_all(mode)?;
+    let output = scrub_all(&input, mode);
+    write_all(&output, mode)
+}
+
+/// Whether `text` is exactly `flag`.
+#[total]
+fn same_text(text: &[u8], flag: &[u8]) -> bool
+    ensures { result ≡ specs.same_text text.now flag.now }
+{
+    let mut i: usize = 0;
+    let mut same = true;
+    for &b in text {
+        if i < flag.len() {
+            if flag[i] != b { same = false; }
+            i += 1;
+        } else {
+            same = false;
+        }
+    }
+    same && i == flag.len()
+}
+
+/// 3 if an argument is `--core`. Else 2 if one is `--training`, else 1 if one is `--strict`, and 0
+/// with none of them.
+fn mode_of(mut arguments: Args) -> u8
+    ensures { result ≡ specs.mode_of arguments }
+{
+    let mut strict = false;
+    let mut training = false;
+    let mut core = false;
+    while let Some(argument) = arguments.next_bytes() {
+        if same_text(argument, b"--strict") {
+            strict = true;
+        }
+        if same_text(argument, b"--training") {
+            training = true;
+        }
+        if same_text(argument, b"--core") {
+            core = true;
+        }
+    }
+    if core { 3 } else if training { 2 } else if strict { 1 } else { 0 }
+}
+
+/// Reads standard input to its end, then writes it scrubbed to standard output. With the argument
+/// `--strict`, every number that is left is masked too, and no digit is written. With `--training`,
+/// every word that is not on the everyday list is hidden as well. With `--core`, only the core
+/// rule is applied.
+/// It exits with 0 once all of it is written, and with 1 if a read or a write fails.
+fn main() -> u8
+    always io { specs.Own (specs.Scrubbing (specs.mode_of this-call.inputs.arguments)) io.log }
+    ensures io { specs.Exits (specs.mode_of this-call.inputs.arguments) result (specs.all_calls io.log) }
+{
+    let arguments = env::args();
+    let mode = mode_of(arguments);
+    match scrub_stream(mode) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}

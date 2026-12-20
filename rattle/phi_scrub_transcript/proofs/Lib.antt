@@ -1,0 +1,193 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Events
+mod Guarantee
+pub mod Theorems
+pub mod Strict
+pub mod Training
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.phi_scrub_transcript.crate.needs use
+    main-returns-goal, main-scrub_stream-always-goal, read_all-loop-count-preserved-goal, read_all-read-count-always-goal,
+    read_all-returns-then-count-eq0-goal, write_all-loop-bytes-preserved-goal,
+    write_all-write-written-always-goal,
+    scrub-returns-clause-idempotent-goal, scrub-returns-clause-length-goal,
+    scrub-returns-clause-no_leak-goal, scrub-returns-clause-no_over_masking-goal,
+    scrub-returns-clause-only_digits_change-goal, scrub_all-returns-clause-no_digits-goal, scrub_all-returns-clause-no_leak-goal,
+    on_list-returns-clause-listed-goal, on_list-returns-clause-finds_all-goal,
+    everyday_key-loop-fuel-preserved-goal, everyday_key-returns-then-at-key-goal
+from Rattle.phi_scrub_transcript.crate.proofs.Events use read_keeps, was_read, was_written, write_keeps
+from Rattle.phi_scrub_transcript.crate.proofs.Theorems use
+    idempotent, length_kept, no_leak, no_over_masking, only_digits_change, step_other, step_span
+from Rattle.phi_scrub_transcript.specs use IsDone, Lags, Scrubbing, Transfers, mode_of
+from RattleDescriptions.Io.Sessions use OwnStep
+from Rattle.std.specs.Lemmas.Claims use only_own
+from RattleStatements.Proofs.OwnCalls use own_steps
+from Rattle.phi_scrub_transcript.specs use Idempotent, NoLeak, NoOverMasking, OnlyDigitsChange, NoDigits, FindsAll
+from Rattle.phi_scrub_transcript.crate.proofs.Strict use lines_no_digits, lines_no_leak
+from Rattle.phi_scrub_transcript.crate.proofs.Training use listed_finds_all, listed_sound, search_none, search_step
+from Rattle.phi_scrub_transcript.types use EVERYDAY
+from native.List use drop_of_length-le
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (with_elements, drop_next, drop_of_length-le, append-nil, append_assoc, step_other, step_span,
+    search_none, search_step)
+
+-- `scrub`'s result is `specs.scrub` of its input, so it has what the theorems say of that.
+
+pub scrub-returns-clause-no_leak {𝓁} : scrub-returns-clause-no_leak-goal {𝓁}
+scrub-returns-clause-no_leak known =
+    subst NoLeak (sym known.scrub_bytes.ensures.value) (no_leak known.args.input.now)
+
+pub scrub-returns-clause-only_digits_change {𝓁} : scrub-returns-clause-only_digits_change-goal {𝓁}
+scrub-returns-clause-only_digits_change known =
+    subst (OnlyDigitsChange known.args.input.now) (sym known.scrub_bytes.ensures.value)
+      (only_digits_change known.args.input.now)
+
+pub scrub-returns-clause-length {𝓁} : scrub-returns-clause-length-goal {𝓁}
+scrub-returns-clause-length known =
+    ap length known.scrub_bytes.ensures.value ∙ length_kept known.args.input.now
+
+pub scrub-returns-clause-idempotent {𝓁} : scrub-returns-clause-idempotent-goal {𝓁}
+scrub-returns-clause-idempotent known =
+    subst Idempotent (sym known.scrub_bytes.ensures.value) (idempotent known.args.input.now)
+
+pub scrub-returns-clause-no_over_masking {𝓁} : scrub-returns-clause-no_over_masking-goal {𝓁}
+scrub-returns-clause-no_over_masking known =
+    subst (NoOverMasking known.args.input.now) (sym known.scrub_bytes.ensures.value)
+      (no_over_masking known.args.input.now)
+
+-- In a mode other than 0, no digit is written.
+pub scrub_all-returns-clause-no_digits {𝓁} : scrub_all-returns-clause-no_digits-goal {𝓁}
+scrub_all-returns-clause-no_digits known strict below =
+    elim known.if-mode-eq3.branch [
+    | inl way ↦ absurd (omega only (way.if-mode-eq3.is, below))
+    | inr way ↦
+        subst NoDigits (sym (way.value-is ∙ way.scrub_lines.ensures.value))
+          (lines_no_digits known.args.mode known.args.input.now strict)
+    ]
+
+-- In a mode other than 0, no number span of the output has 7 digits.
+pub scrub_all-returns-clause-no_leak {𝓁} : scrub_all-returns-clause-no_leak-goal {𝓁}
+scrub_all-returns-clause-no_leak known strict =
+    elim known.if-mode-eq3.branch [
+    | inl way ↦ subst NoLeak (sym way.value-is) way.scrub.ensures.no_leak
+    | inr way ↦
+        subst NoLeak (sym (way.value-is ∙ way.scrub_lines.ensures.value))
+          (lines_no_leak known.args.mode known.args.input.now strict)
+    ]
+
+-- A yes from the table search is for an entry of the table.
+pub on_list-returns-clause-listed {𝓁} : on_list-returns-clause-listed-goal {𝓁}
+on_list-returns-clause-listed known found =
+    listed_sound known.args.key (sym known.everyday_key.ensures.value ∙ found)
+
+-- And each entry of the table gets a yes.
+pub on_list-returns-clause-finds_all {𝓁} : on_list-returns-clause-finds_all-goal {𝓁}
+on_list-returns-clause-finds_all known =
+    subst (FindsAll known.args.key) (sym known.everyday_key.ensures.value) (listed_finds_all known.args.key)
+
+-- ---- The search in the table of everyday words
+
+pub everyday_key-returns-then-at-key {𝓁} : everyday_key-returns-then-at-key-goal {𝓁}
+everyday_key-returns-then-at-key known =
+    let now = known.loop-fuel in
+    let inside = at_bound EVERYDAY known.mid.result known.element-value.is in
+    let same = get_elem?-eq-get_or EVERYDAY 0 inside in
+    let step = search_step known.args.key now.fuel now.lo now.hi known.if-fuel-gt0.is in
+    grind only (step, same, now.invariant.2, known.element-value.is, known.mid.is, known.if-lo-hi.is, known.if-at-key.is)
+
+pub everyday_key-loop-fuel-preserved {𝓁} : everyday_key-loop-fuel-preserved-goal {𝓁}
+everyday_key-loop-fuel-preserved known =
+    let now = known.loop-fuel in
+    let inside = at_bound EVERYDAY known.mid.result known.element-value.is in
+    let same = get_elem?-eq-get_or EVERYDAY 0 inside in
+    let step = search_step known.args.key now.fuel now.lo now.hi known.if-fuel-gt0.is in
+    elim known.if-at-key-then-lo-hi.branch [
+    | inl way ↦
+        (omega only (way.lo.is, way.lo-is, way.hi-is, known.mid.is, known.if-lo-hi.is, now.invariant.0),
+          omega only (way.hi-is, now.invariant.1),
+          grind only (step, same, now.invariant.2, known.element-value.is, known.mid.is, known.if-lo-hi.is,
+            known.if-at-key.is, way.if-at-key-then-lo-hi.is, way.lo.is, way.lo-is, way.hi-is, known.fuel.is))
+    | inr way ↦
+        (omega only (way.lo-is, way.hi-is, known.mid.is, known.if-lo-hi.is, now.invariant.0),
+          omega only (way.hi-is, known.mid.is, known.if-lo-hi.is, now.invariant.1),
+          grind only (step, same, now.invariant.2, known.element-value.is, known.mid.is, known.if-lo-hi.is,
+            known.if-at-key.is, way.if-at-key-then-lo-hi.is, way.lo-is, way.hi-is, known.fuel.is))
+    ]
+
+-- ---- The system calls
+
+pub read_all-read-count-always {𝓁} : read_all-read-count-always-goal {𝓁}
+read_all-read-count-always known =
+    own_steps λ _. read_keeps known.args.mode _ _ _ _ known.loop-count.invariant.0
+
+pub read_all-returns-then-count-eq0 {𝓁} : read_all-returns-then-count-eq0-goal {𝓁}
+read_all-returns-then-count-eq0 known =
+    let input = known.loop-count.input in
+    let count = known.in_ok-count.field-0 in
+    let got =
+      was_read known.args.mode _ _ known.read-count.result _ input known.borrow-read.new count
+        known.loop-count.invariant.0 known.read-count.ensures.io known.in_ok-count.is in
+    let same : input ++ take count known.borrow-read.new ≡ input =
+      ap (λ n. input ++ take n known.borrow-read.new) known.if-count-eq0.is ∙ append-nil input in
+    record {
+      plain = tt;
+      io = (subst (λ bytes. Transfers 0 1 known.read-count.io bytes []) same got.0,
+        got.1 known.if-count-eq0.is);
+    }
+
+pub read_all-loop-count-preserved {𝓁} : read_all-loop-count-preserved-goal {𝓁}
+read_all-loop-count-preserved known =
+    let input = known.loop-count.input in
+    let count = known.in_ok-count.field-0 in
+    let got =
+      was_read known.args.mode _ _ known.read-count.result _ input known.borrow-read.new count
+        known.loop-count.invariant.0 known.read-count.ensures.io known.in_ok-count.is in
+    let same : input ++ take count known.borrow-read.new ≡ known.borrow-append.new =
+      sym (known.append.ensures.value ∙ ap (input ++◌) known.split_at.ensures.front) in
+    (subst (λ bytes. Transfers 0 1 known.read-count.io bytes []) same got.0,
+      known.read-count.ensures.plain.same_length ∙ known.loop-count.invariant.1)
+
+pub write_all-write-written-always {𝓁} : write_all-write-written-always-goal {𝓁}
+write_all-write-written-always known =
+    own_steps λ _. write_keeps known.args.mode _ _ _ known.loop-bytes.invariant.0
+
+pub write_all-loop-bytes-preserved {𝓁} : write_all-loop-bytes-preserved-goal {𝓁}
+write_all-loop-bytes-preserved known =
+    let got =
+      was_written known.args.mode _ _ known.write-written.result known.loop-bytes.bytes.now
+        known.in_ok-written.field-0 known.loop-bytes.invariant known.write-written.ensures.io
+        known.in_ok-written.is in
+    (subst (Lags known.args.mode known.write-written.io) (sym known.split_at-bytes.ensures.rest) got.0, got.1)
+
+pub main-scrub_stream-always {𝓁} : main-scrub_stream-always-goal {𝓁}
+main-scrub_stream-always known step =
+    subst (λ mode. OwnStep (Scrubbing mode) step)
+      (known.mode_of-mode.ensures.value ∙ ap mode_of known.args-arguments.ensures.value)
+
+pub main-returns {𝓁} : main-returns-goal {𝓁}
+main-returns known _ ends =
+    let is_mode = known.mode_of-mode.ensures.value ∙ ap mode_of known.args-arguments.ensures.value in
+    rw (only_own ends) (elim known.match-scrub_stream.branch [
+    | inl way ↦ record {
+        plain = tt;
+        io = inl (way.value-is,
+            subst (λ mode. IsDone mode known.scrub_stream.io) is_mode
+              (rw way.in-Ok.is at known.scrub_stream.ensures.io));
+      }
+    | inr way ↦ record { plain = tt; io = inr way.value-is }
+    ])

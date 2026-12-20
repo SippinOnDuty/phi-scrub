@@ -1,0 +1,109 @@
+-- What one more read or write does to the calls so far.
+
+from Rattle.phi_scrub_transcript.specs use IsDone, Lags, SawEnd, Scrubbing, transcript
+from Rattle.std.specs.Lemmas.Io use
+    all_and_one_more, count_is, is_a_read, is_a_write, read_transfers, take-drop, write_transfers
+from Rattle.std.specs.Lemmas.Io use append_assoc as bytes_assoc
+from Rattle.std.specs.System.Io use
+    Exchange, Reads, StartsWith, Transfers, Writes, bytes_read, count_of, decode, is_transfer
+from Rattle.std.types use io-Errno
+from RattleIntegers.Integer use negsuc
+from RattleLanguage.Options use all
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub as_error : ℕ → Result ℕ io-Errno
+as_error error = Err (record { field-0 = error })
+
+mod _ (mode : ℕ) (io after : List Exchange) where
+  pub read_keeps : (size : ℕ) (read : List ℕ)
+      → Transfers 0 1 io read []
+      → Reads 0 size io after
+      → Scrubbing mode after
+  read_keeps _ read so_far it =
+      (transcript mode (read ++ bytes_read it.call),
+        (read ++ bytes_read it.call, [], read_transfers so_far it, refl))
+
+  after_write : (left : List ℕ)
+      → Lags mode io left
+      → (it : Writes 1 left io after)
+      → Lags mode after (drop (count_of it.call) left)
+  after_write left (read, written, so_far, is) it =
+      let count = count_of it.call in
+      (read, written ++ take count left, write_transfers so_far it,
+        bytes_assoc written (take count left) (drop count left)
+        ∙ ap (written ++◌) (take-drop count left)
+        ∙ is)
+
+  pub write_keeps : (left : List ℕ) → Lags mode io left → Writes 1 left io after → Scrubbing mode after
+  write_keeps left lags it = (drop (count_of it.call) left, after_write left lags it)
+
+  still_ended : (left : List ℕ) → SawEnd io → Writes 1 left io after → SawEnd after
+  still_ended _ (earlier, writes, last, is, read, nothing, only) it =
+      (earlier, writes ++ [ it.call ], last,
+        sym (append_assoc (earlier ++ [ last ]) writes [ it.call ])
+        ∙ ap (◌++ [ it.call ]) is
+        ∙ it.is_next,
+        read, nothing,
+        all_and_one_more (is_transfer "write" 1) writes it.call (is_a_write it) ∙ only)
+
+  mod _ (result : Result ℕ io-Errno) where
+    read_answer : (size : ℕ) (read buffer : List ℕ) (count : ℕ) (it : Reads 0 size io after)
+        (answer : ℤ)
+        → Transfers 0 1 io read []
+        → StartsWith buffer it.call
+        → it.call.result ≡ answer
+        → result ≡ decode Ok as_error answer
+        → result ≡ Ok count
+        → Transfers 0 1 after (read ++ take count buffer) [] × (count ≡ 0 → SawEnd after)
+    read_answer _ read buffer count it (pos got) so_far starts answered is ok =
+        let same : got ≡ count = cc only (is, ok) in
+        let bytes : bytes_read it.call ≡ take count buffer =
+          sym starts ∙ ap (λ n. take n buffer) (count_is it.call got answered ∙ same) in
+        (subst (λ part. Transfers 0 1 after (read ++ part) []) bytes (read_transfers so_far it),
+          λ none. (io, [], it.call, append-nil (io ++ [ it.call ]) ∙ it.is_next, is_a_read it,
+            answered ∙ ap pos (same ∙ none), refl))
+    read_answer _ _ _ _ _ (negsuc _) _ _ _ is ok = absurd (cc only (is, ok))
+
+    -- A read that gave `count` bytes: they are now part of the input.
+    pub was_read : (size : ℕ) (read buffer : List ℕ) (count : ℕ)
+        → Transfers 0 1 io read []
+        → (it : Reads 0 size io after) × StartsWith buffer it.call
+          × (result ≡ decode Ok as_error it.call.result)
+        → result ≡ Ok count
+        → Transfers 0 1 after (read ++ take count buffer) [] × (count ≡ 0 → SawEnd after)
+    was_read size read buffer count so_far (it, starts, is) ok =
+        read_answer size read buffer count it it.call.result so_far starts refl is ok
+
+    write_answer : (left : List ℕ) (count : ℕ) (it : Writes 1 left io after) (answer : ℤ)
+        → Lags mode io left × SawEnd io
+        → it.call.result ≡ answer
+        → result ≡ decode Ok as_error answer
+        → result ≡ Ok count
+        → Lags mode after (drop count left) × SawEnd after
+    write_answer left count it (pos took) (lags, ended) answered is ok =
+        let same : took ≡ count = cc only (is, ok) in
+        (subst (λ n. Lags mode after (drop n left)) (count_is it.call took answered ∙ same)
+            (after_write left lags it),
+          still_ended left ended it)
+    write_answer _ _ _ (negsuc _) _ _ is ok = absurd (cc only (is, ok))
+
+    -- A write that took `count` bytes: that many fewer are left.
+    pub was_written : (left : List ℕ) (count : ℕ)
+        → Lags mode io left × SawEnd io
+        → (it : Writes 1 left io after) × (result ≡ decode Ok as_error it.call.result)
+        → result ≡ Ok count
+        → Lags mode after (drop count left) × SawEnd after
+    was_written left count before (it, is) ok =
+        write_answer left count it it.call.result before refl is ok
