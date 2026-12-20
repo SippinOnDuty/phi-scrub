@@ -167,6 +167,17 @@ vectors: 13 passed, 0 failed
 random against reference: 2000 passed, 0 failed
 ```
 
+The Rust crate against the proven program, on 2,000,000 random lines (42 MB) written by `crosscheck.py`.
+
+```sh
+python3 crosscheck.py > rand2m.txt
+phi-scrub --core < rand2m.txt | sha256sum
+bazel-bin/tests/programs/phi_scrub/phi_scrub < rand2m.txt | sha256sum
+```
+
+Both printed `5d2b27d8e9f1e20d0f198745aabe9ebfa7c48e9f3c30cabeda7c7d8c1ce8eb61`, and the proven
+program exited with 0.
+
 Mutation checks. Each breaks one thing, runs the same proved build, and restores the file:
 
 ```sh

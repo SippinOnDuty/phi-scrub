@@ -40,7 +40,7 @@ do you take aetna
 | Spoken dates: `january second nineteen ninety` | `january # # #` |
 | Emails: `pat.doe@example.com` | `[email]` |
 | Spoken emails: `pat dot doe at example dot com` | `[email]` |
-| Any run of 7 or more digits split by spaces, `-`, `.`, `/`, `_`, `:`, commas, brackets or long dashes | masked |
+| Any run of 7 or more digits split by spaces, `-`, `.`, `/`, `_`, `:`, commas, round brackets or long dashes | masked |
 
 ## What it doesn't catch
 
@@ -51,7 +51,7 @@ Be clear-eyed about this before you rely on it.
 - **Numbers broken up by more than one word.** One "um" inside a number is fine. A sentence in the middle is not.
 - **Short numbers with no date shape.** A lone "five five five" or a 6-digit code passes through.
 - **A spelled-out day after may, march, april, june or august.** Those are also ordinary words and first names, so "may second" with no year stays. "May 2nd", "the second of May" and "April fifth nineteen ninety" are masked.
-- **Numbers split by anything else.** A letter, a tab or a line break inside a number ends it: `555x0100199` passes through.
+- **Numbers split by anything else.** A letter or a line break inside a number ends it, so `555x010x0199` passes through. Square brackets do the same: in `[555]-010-0199` the area code stays.
 - **Digits that aren't ASCII.** Fullwidth and other scripts' digits are not masked.
 
 ## What it masks that you might not expect
@@ -100,7 +100,7 @@ assert_eq!(buf, b"ssn ###-##-####");
 
 ## Two layers, and how far to trust each
 
-**The core rule** is in [SPEC.md](SPEC.md). In any run of digits and separators holding 7 or more digits, every digit becomes `#`. The spec states six rules: nothing leaks, only digits change, length is kept, running it twice changes nothing, it always finishes, and short numbers are never touched. All six are proven by machine for the Rattle copy in [rattle/](rattle/): change the rule to mask at 6 digits and the proof stops building. The Rust crate you install is a second copy of the same rule. It isn't the proven binary. It's held to the same spec by tests on 200,000 random inputs and by shared test vectors, and its output matched the proven program byte for byte on a 2,000,000-line random file.
+**The core rule** is in [SPEC.md](SPEC.md). In any run of digits and separators holding 7 or more digits, every digit becomes `#`. The spec states six rules: nothing leaks, only digits change, length is kept, running it twice changes nothing, it always finishes, and short numbers are never touched. All six are proven by machine for the Rattle copy in [rattle/](rattle/): change the rule to mask at 6 digits and the proof stops building. The Rust crate you install is a second copy of the same rule. It isn't the proven binary. It's held to the same spec by tests on 200,000 random inputs and by shared test vectors, and its output matched the proven program byte for byte on a 2,000,000-line random file ([rattle/crosscheck.py](rattle/crosscheck.py) rebuilds that file).
 
 Know what the proof rests on. Rattle is a research preview. Its proof checker, its front end and its model of x86 and Linux are trusted, not proven. And the proof says the rule does what the spec says. It doesn't say the spec catches every identifier.
 
