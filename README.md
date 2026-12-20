@@ -24,15 +24,15 @@ do you take aetna
 
 - **It hears numbers.** Digits, number words, and mixes of both: `555 oh one two three four`. It keeps going through an "um", a spoken "slash", and "o" for zero.
 - **It's fast enough to forget about.** Linear time, no regex engine, no model, no network. Put it in front of your transcripts, your analytics, or your training data.
-- **It leaves ordinary talk alone.** "He's been using for two or three years", "a thirty day program" and "one hundred twenty thousand dollars" come out untouched. A ZIP code and a year stay readable.
-- **The core rule is small enough to prove.** It's about twenty lines with a written spec, and the spec's rules are checked on 200,000 random inputs in the test suite. A machine-checked proof in [Rattle](https://github.com/anthropics/rattle) is in progress.
+- **It leaves ordinary talk alone.** "He's been using for two or three years", "a thirty day program" and "one hundred twenty thousand dollars" come out untouched. A lone ZIP code or year stays readable, and so does "between 2018 and 2020".
+- **The core rule is proven, not just tested.** It's about twenty lines with a written spec. A copy of it written in [Rattle](https://github.com/anthropics/rattle), Anthropic's verified language, comes with a machine-checked proof of all six spec rules. The proof and its limits are in [rattle/PROOF.md](rattle/PROOF.md).
 - **No dependencies.** The library is plain Rust and builds anywhere Rust does.
 
 ## What it catches
 
 | In the text | Out |
 | --- | --- |
-| Phone numbers, any punctuation: `(555) 010-0199` | `(###) ###-####` |
+| Phone numbers with the usual punctuation: `(555) 010-0199`, `555.010.0199`, `555_010_0199` | `(###) ###-####` |
 | Spoken phone numbers: `five five five oh one...` | `# # # # ...` |
 | SSNs: `000-00-0000` | `###-##-####` |
 | Dates next to a month: `March 5th 1988`, `the 3rd of June` | `March #th ####` |
@@ -40,7 +40,7 @@ do you take aetna
 | Spoken dates: `january second nineteen ninety` | `january # # #` |
 | Emails: `pat.doe@example.com` | `[email]` |
 | Spoken emails: `pat dot doe at example dot com` | `[email]` |
-| Any run of 7 or more digits split by spaces, `-`, `.`, `/`, commas or brackets | masked |
+| Any run of 7 or more digits split by spaces, `-`, `.`, `/`, `_`, `:`, commas, brackets or long dashes | masked |
 
 ## What it doesn't catch
 
@@ -50,11 +50,18 @@ Be clear-eyed about this before you rely on it.
 - **A spoken email with a two-word name.** In "john smith at example dot com", "smith" and the address go, and "john" stays.
 - **Numbers broken up by more than one word.** One "um" inside a number is fine. A sentence in the middle is not.
 - **Short numbers with no date shape.** A lone "five five five" or a 6-digit code passes through.
+- **A spelled-out day after may, march, april, june or august.** Those are also ordinary words and first names, so "may second" with no year stays. "May 2nd", "the second of May" and "April fifth nineteen ninety" are masked.
+- **Numbers split by anything else.** A letter, a tab or a line break inside a number ends it: `555x0100199` passes through.
 - **Digits that aren't ASCII.** Fullwidth and other scripts' digits are not masked.
 
 ## What it masks that you might not expect
 
 The core rule doesn't know what a number means. Any run of 7 or more digits goes, which includes long timestamps, IP addresses and order numbers. That's the trade: it can't tell a phone number from an invoice number, so it hides both.
+
+Two more of the same kind:
+
+- **Short numbers said back to back.** "Rooms 12, 14, 16, 18" adds up to 8 digits in one run, so they're masked.
+- **A web address said right after a name.** "Ask for June at example dot com" reads like a spoken email, so it comes out as `[email]`. "Look at example.com" is left alone.
 
 This is one layer, not a compliance program.
 
@@ -93,7 +100,9 @@ assert_eq!(buf, b"ssn ###-##-####");
 
 ## Two layers, and how far to trust each
 
-**The core rule** is in [SPEC.md](SPEC.md). In any run of digits and separators holding 7 or more digits, every digit becomes `#`. The spec states six rules: nothing leaks, only digits change, length is kept, running it twice changes nothing, it always finishes, and short numbers are never touched. The tests check five of them directly on 200,000 random inputs. "Always finishes" is only seen, not proven, until the Rattle proof is done.
+**The core rule** is in [SPEC.md](SPEC.md). In any run of digits and separators holding 7 or more digits, every digit becomes `#`. The spec states six rules: nothing leaks, only digits change, length is kept, running it twice changes nothing, it always finishes, and short numbers are never touched. All six are proven by machine for the Rattle copy in [rattle/](rattle/): change the rule to mask at 6 digits and the proof stops building. The Rust crate you install is a second copy of the same rule. It isn't the proven binary. It's held to the same spec by tests on 200,000 random inputs and by shared test vectors, and its output matched the proven program byte for byte on a 2,000,000-line random file.
+
+Know what the proof rests on. Rattle is a research preview. Its proof checker, its front end and its model of x86 and Linux are trusted, not proven. And the proof says the rule does what the spec says. It doesn't say the spec catches every identifier.
 
 **The spoken layer** sits on top and handles number words, dates and emails. It's tested, including against ordinary speech that must not change, but it isn't proven. Treat it as a strong heuristic.
 

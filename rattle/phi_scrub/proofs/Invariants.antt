@@ -1,0 +1,59 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.phi_scrub.crate.given use
+    append-given, count_run-given, emit-given, read_all-given, scrub_bytes-given, write_all-given
+from Rattle.phi_scrub.specs use Lags, SawEnd, Transfers, mask_all, run, run_len, scrub_from
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub count_run {𝓁} : count_run-given {𝓁, _}
+count_run = record {
+  loop-i = λ now.
+      (now.i ≤ length now.input.now)
+      × (now.digits ≤ now.i)
+      × (now.i + run_len (drop now.i now.input.now) ≡ now.start + run_len (drop now.start now.input.now))
+      × (now.digits + run (drop now.i now.input.now) ≡ run (drop now.start now.input.now));
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub emit {𝓁} : emit-given {𝓁, _}
+emit = record {
+  loop-b = λ now.
+      now.out.old ++ mask_all now.masking now.b-iterator
+      ≡ now.args.out.old ++ mask_all now.masking now.span.now;
+}
+
+abbrev pub scrub_bytes {𝓁} : scrub_bytes-given {𝓁, _}
+scrub_bytes = record {
+  loop-i = λ now.
+      (now.i ≤ length now.input.now)
+      × (now.out ++ scrub_from 0 (drop now.i now.input.now) ≡ scrub_from 0 now.input.now);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub append {𝓁} : append-given {𝓁, _}
+append = record {
+  loop-b = λ now. now.bytes.old ++ now.b-iterator ≡ now.args.bytes.old ++ now.more.now;
+}
+
+abbrev pub read_all {𝓁} : read_all-given {𝓁, _}
+read_all = record {
+  loop-count = λ now. Transfers 0 1 now.io.now now.input [] × (length now.buffer ≡ 4096);
+}
+
+abbrev pub write_all {𝓁} : write_all-given {𝓁, _}
+write_all = record {
+  loop-bytes = λ now. Lags now.io.now now.bytes.now × SawEnd now.io.now;
+}

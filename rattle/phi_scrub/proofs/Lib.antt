@@ -1,0 +1,117 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Events
+mod Guarantee
+pub mod Theorems
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.phi_scrub.crate.needs use
+    main-returns-goal, read_all-loop-count-preserved-goal, read_all-read-count-always-goal,
+    read_all-returns-then-count-eq0-goal, write_all-loop-bytes-preserved-goal,
+    write_all-write-written-always-goal,
+    scrub-returns-clause-idempotent-goal, scrub-returns-clause-length-goal,
+    scrub-returns-clause-no_leak-goal, scrub-returns-clause-no_over_masking-goal,
+    scrub-returns-clause-only_digits_change-goal
+from Rattle.phi_scrub.crate.proofs.Events use read_keeps, was_read, was_written, write_keeps
+from Rattle.phi_scrub.crate.proofs.Theorems use
+    idempotent, length_kept, no_leak, no_over_masking, only_digits_change, step_other, step_span
+from Rattle.phi_scrub.specs use Lags, Transfers
+from Rattle.std.specs.Lemmas.Claims use only_own
+from RattleStatements.Proofs.OwnCalls use own_steps
+from Rattle.phi_scrub.specs use Idempotent, NoLeak, NoOverMasking, OnlyDigitsChange
+from native.List use drop_of_length-le
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, append-nil, append_assoc, step_other, step_span)
+
+-- `scrub`'s result is `specs.scrub` of its input, so it has what the theorems say of that.
+
+pub scrub-returns-clause-no_leak {𝓁} : scrub-returns-clause-no_leak-goal {𝓁}
+scrub-returns-clause-no_leak known =
+    subst NoLeak (sym known.scrub_bytes.ensures.value) (no_leak known.args.input.now)
+
+pub scrub-returns-clause-only_digits_change {𝓁} : scrub-returns-clause-only_digits_change-goal {𝓁}
+scrub-returns-clause-only_digits_change known =
+    subst (OnlyDigitsChange known.args.input.now) (sym known.scrub_bytes.ensures.value)
+      (only_digits_change known.args.input.now)
+
+pub scrub-returns-clause-length {𝓁} : scrub-returns-clause-length-goal {𝓁}
+scrub-returns-clause-length known =
+    ap length known.scrub_bytes.ensures.value ∙ length_kept known.args.input.now
+
+pub scrub-returns-clause-idempotent {𝓁} : scrub-returns-clause-idempotent-goal {𝓁}
+scrub-returns-clause-idempotent known =
+    subst Idempotent (sym known.scrub_bytes.ensures.value) (idempotent known.args.input.now)
+
+pub scrub-returns-clause-no_over_masking {𝓁} : scrub-returns-clause-no_over_masking-goal {𝓁}
+scrub-returns-clause-no_over_masking known =
+    subst (NoOverMasking known.args.input.now) (sym known.scrub_bytes.ensures.value)
+      (no_over_masking known.args.input.now)
+
+-- ---- The system calls
+
+pub read_all-read-count-always {𝓁} : read_all-read-count-always-goal {𝓁}
+read_all-read-count-always known =
+    own_steps λ _. read_keeps _ _ _ _ known.loop-count.invariant.0
+
+pub read_all-returns-then-count-eq0 {𝓁} : read_all-returns-then-count-eq0-goal {𝓁}
+read_all-returns-then-count-eq0 known =
+    let input = known.loop-count.input in
+    let count = known.in_ok-count.field-0 in
+    let got =
+      was_read _ _ known.read-count.result _ input known.borrow-read.new count
+        known.loop-count.invariant.0 known.read-count.ensures.io known.in_ok-count.is in
+    let same : input ++ take count known.borrow-read.new ≡ input =
+      ap (λ n. input ++ take n known.borrow-read.new) known.if-count-eq0.is ∙ append-nil input in
+    record {
+      plain = tt;
+      io = (subst (λ bytes. Transfers 0 1 known.read-count.io bytes []) same got.0,
+        got.1 known.if-count-eq0.is);
+    }
+
+pub read_all-loop-count-preserved {𝓁} : read_all-loop-count-preserved-goal {𝓁}
+read_all-loop-count-preserved known =
+    let input = known.loop-count.input in
+    let count = known.in_ok-count.field-0 in
+    let got =
+      was_read _ _ known.read-count.result _ input known.borrow-read.new count
+        known.loop-count.invariant.0 known.read-count.ensures.io known.in_ok-count.is in
+    let same : input ++ take count known.borrow-read.new ≡ known.borrow-append.new =
+      sym (known.append.ensures.value ∙ ap (input ++◌) known.split_at.ensures.front) in
+    (subst (λ bytes. Transfers 0 1 known.read-count.io bytes []) same got.0,
+      known.read-count.ensures.plain.same_length ∙ known.loop-count.invariant.1)
+
+pub write_all-write-written-always {𝓁} : write_all-write-written-always-goal {𝓁}
+write_all-write-written-always known =
+    own_steps λ _. write_keeps _ _ _ known.loop-bytes.invariant.0
+
+pub write_all-loop-bytes-preserved {𝓁} : write_all-loop-bytes-preserved-goal {𝓁}
+write_all-loop-bytes-preserved known =
+    let got =
+      was_written _ _ known.write-written.result known.loop-bytes.bytes.now
+        known.in_ok-written.field-0 known.loop-bytes.invariant known.write-written.ensures.io
+        known.in_ok-written.is in
+    (subst (Lags known.write-written.io) (sym known.split_at-bytes.ensures.rest) got.0, got.1)
+
+pub main-returns {𝓁} : main-returns-goal {𝓁}
+main-returns known _ ends =
+    rw (only_own ends) (elim known.match-scrub_stream.branch [
+    | inl way ↦ record {
+        plain = tt;
+        io = inl (way.value-is, rw way.in-Ok.is at known.scrub_stream.ensures.io);
+      }
+    | inr way ↦ record { plain = tt; io = inr way.value-is }
+    ])

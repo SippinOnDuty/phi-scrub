@@ -1,0 +1,161 @@
+//! Masks long numbers. SPEC.md has the rule: in every run of digits and separators that holds 7 or
+//! more digits, each digit becomes `#`, and nothing else changes.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::io::{self, Errno};
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+
+#[total]
+fn is_digit(b: u8) -> bool
+    ensures { result ≡ specs.is_digit b }
+{
+    b >= 48 && b <= 57
+}
+
+#[total]
+fn is_num(b: u8) -> bool
+    ensures { result ≡ specs.is_num b }
+{
+    is_digit(b) || b == 32 || b == 45 || b == 46 || b == 47 || b == 40 || b == 41
+}
+
+/// Where the run of digits and separators that starts at `start` ends, and how many digits it holds.
+#[total]
+fn count_run(input: &[u8], start: usize) -> (usize, usize)
+    requires { start ≤ length input.now }
+    ensures end { result.0 ≡ start + specs.run_len (drop start input.now) }
+    ensures bound { result.0 ≤ length input.now }
+    ensures digits { result.1 ≡ specs.run (drop start input.now) }
+{
+    let mut i: usize = start;
+    let mut digits: usize = 0;
+    while i < input.len() {
+        let b = input[i];
+        if !is_num(b) {
+            return (i, digits);
+        }
+        if is_digit(b) {
+            digits += 1;
+        }
+        i += 1;
+    }
+    (i, digits)
+}
+
+/// Appends `span`, with each digit as `#` if `masking`.
+#[total]
+fn emit(out: &mut Vec<u8>, span: &[u8], masking: bool)
+    ensures { out.new ≡ out.old ++ specs.mask_all masking span.now }
+{
+    for &b in span {
+        if masking && is_digit(b) {
+            out.push(35);
+        } else {
+            out.push(b);
+        }
+    }
+}
+
+/// The loop. Its contract says what the result is, and `scrub` below says what follows from that.
+#[total]
+fn scrub_bytes(input: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.scrub input.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < input.len() {
+        let (end, digits) = count_run(input, i);
+        if end == i {
+            out.push(input[i]);
+            i += 1;
+        } else {
+            emit(&mut out, &input[i..end], digits >= 7);
+            i = end;
+        }
+    }
+    out
+}
+
+/// In every run of digits and separators that holds 7 or more digits, each digit becomes `#`.
+/// The clauses are SPEC.md's theorems. `#[total]` is theorem 5: it ends, and never panics.
+#[total]
+pub fn scrub(input: &[u8]) -> Vec<u8>
+    ensures spec { result ≡ specs.scrub input.now }
+    ensures no_leak { specs.NoLeak result }
+    ensures only_digits_change { specs.OnlyDigitsChange input.now result }
+    ensures length { length result ≡ length input.now }
+    ensures idempotent { specs.Idempotent result }
+    ensures no_over_masking { specs.NoOverMasking input.now result }
+{
+    scrub_bytes(input)
+}
+
+#[total]
+fn append(bytes: &mut Vec<u8>, more: &[u8])
+    ensures { bytes.new ≡ bytes.old ++ more.now }
+{
+    for &b in more {
+        bytes.push(b);
+    }
+}
+
+/// Reads until a read gives nothing, which is the input's end.
+fn read_all() -> Result<Vec<u8>, Errno>
+    requires io { specs.Transfers 0 1 io.old [] [] }
+    always io { specs.Own specs.Scrubbing io.log }
+    ensures io {
+        elim result [
+        | Ok input ↦ specs.Transfers 0 1 io.new input [] × specs.SawEnd io.new
+        | Err _ ↦ ⊤
+        ]
+    }
+{
+    let mut input: Vec<u8> = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = io::read(INPUT, &mut buffer)?;
+        if count == 0 {
+            return Ok(input);
+        }
+        append(&mut input, buffer.split_at(count).0);
+    }
+}
+
+/// A write may take only some of the bytes.
+fn write_all(mut bytes: &[u8]) -> Result<(), Errno>
+    requires io { specs.Lags io.old bytes.now × specs.SawEnd io.old }
+    always io { specs.Own specs.Scrubbing io.log }
+    ensures io { elim result [ Ok _ ↦ specs.IsDone io.new | Err _ ↦ ⊤ ] }
+{
+    while bytes.len() > 0 {
+        let written = io::write(OUTPUT, bytes)?;
+        bytes = bytes.split_at(written).1;
+    }
+    Ok(())
+}
+
+fn scrub_stream() -> Result<(), Errno>
+    requires io { specs.Transfers 0 1 io.old [] [] }
+    always io { specs.Own specs.Scrubbing io.log }
+    ensures io { elim result [ Ok _ ↦ specs.IsDone io.new | Err _ ↦ ⊤ ] }
+{
+    let input = read_all()?;
+    let output = scrub(&input);
+    write_all(&output)
+}
+
+/// Reads standard input to its end, then writes it scrubbed to standard output.
+/// It exits with 0 once all of it is written, and with 1 if a read or a write fails.
+fn main() -> u8
+    always io { specs.Own specs.Scrubbing io.log }
+    ensures io { specs.Exits result (specs.all_calls io.log) }
+{
+    match scrub_stream() {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}

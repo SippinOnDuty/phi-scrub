@@ -1,0 +1,10 @@
+# A proved build: `bazel build //tests/programs/phi_scrub` from the folder `rattle/` of Rattle's
+# repository, with this folder at `tests/programs/phi_scrub`. It has no `proved = False`,
+# `unproved` or `axioms`.
+
+load("//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "phi_scrub",
+    deps = ["//library/std"],
+)

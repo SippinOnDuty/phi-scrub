@@ -54,16 +54,23 @@ const TENS: &[&str] = &[
     "eighteenth", "nineteenth", "twentieth", "thirtieth",
 ];
 /// Words that can sit inside a number without ending it. They are never masked.
-const JOINERS: &[&str] = &["um", "uh", "er", "and", "slash", "dash", "hyphen", "hundred", "thousand"];
+const JOINERS: &[&str] = &["um", "uh", "er", "hundred", "thousand"];
+/// Said between the parts of a date: "one slash two slash ninety". Two of them make a date.
+const SLASHES: &[&str] = &["slash", "dash", "hyphen"];
 const MONTHS: &[&str] = &[
-    "january", "february", "april", "june", "july", "august", "september", "october", "november", "december",
-    "jan", "feb", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    "january", "february", "july", "september", "october", "november", "december",
+    "feb", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
 ];
-/// Months that are also everyday words. A lone number word beside one of these is not a date.
-const LOOSE_MONTHS: &[&str] = &["may", "march", "mar"];
+/// Months that are also everyday words or first names. A lone number word beside one of these is not a date.
+const LOOSE_MONTHS: &[&str] = &["may", "march", "mar", "april", "june", "august", "jan"];
 const TLDS: &[&str] = &["com", "net", "org", "edu", "gov", "io", "co", "us", "uk", "ca", "info", "biz", "me", "ai", "health"];
 /// Said between the parts of an email name: "pat underscore doe at ...".
 const NAME_JOINERS: &[&str] = &["dot", "underscore", "dash", "hyphen"];
+/// "look at example dot com" is a website, not an email.
+const NOT_NAMES: &[&str] = &[
+    "us", "me", "you", "them", "it", "him", "her", "look", "there", "here", "be", "is", "are", "was", "were", "up", "out",
+    "find", "visit", "online", "website", "site", "located", "available", "go", "going", "check", "works", "work",
+];
 /// "at the dot com office" is not an email.
 const NOT_DOMAINS: &[&str] = &["the", "a", "an", "that", "this", "my", "your", "our", "their", "some", "any"];
 
@@ -98,7 +105,7 @@ fn number_weight(word: &str) -> usize {
     }
     if digit_start {
         // "555", "555,010,0199", "(555)010"
-        if w.bytes().all(|b| b.is_ascii_digit() || b == MASK || is_sep(b) || b == b',') {
+        if w.chars().all(|c| c.is_ascii_digit() || matches!(c, '#' | ' ' | '-' | '.' | '/' | '(' | ')' | ',' | '_' | ':' | '–' | '—')) {
             return w.bytes().filter(|b| b.is_ascii_digit() || *b == MASK).count();
         }
         // "5th", "22nd"
@@ -193,7 +200,7 @@ pub fn scrub_transcript(line: &str) -> String {
     let mut cut = false;
     let mut i = 1;
     while i + 1 < pieces.len() {
-        if !is(word(pieces[i]), "at") || word(pieces[i - 1]).is_empty() {
+        if !is(word(pieces[i]), "at") || word(pieces[i - 1]).is_empty() || in_list(bare(word(pieces[i - 1])), NOT_NAMES) {
             i += 1;
             continue;
         }
@@ -244,6 +251,8 @@ pub fn scrub_transcript(line: &str) -> String {
         let start = i;
         let mut total = 0;
         let mut has_digit = false;
+        let mut slashes = 0;
+        let digitish = |p: Piece| word(p).bytes().any(|b| b.is_ascii_digit() || b == MASK);
         loop {
             total += weight(pieces[i]);
             has_digit |= word(pieces[i]).bytes().any(|b| b.is_ascii_digit() || b == MASK);
@@ -251,9 +260,15 @@ pub fn scrub_transcript(line: &str) -> String {
             if i < pieces.len() && weight(pieces[i]) > 0 {
                 continue;
             }
-            if i + 1 < pieces.len() && joins(pieces[i]) && weight(pieces[i + 1]) > 0 {
-                i += 1;
-                continue;
+            if i + 1 < pieces.len() && weight(pieces[i + 1]) > 0 {
+                let slash = in_list(bare(word(pieces[i])), SLASHES);
+                // "two and three" is one run. "2018 and 2020" is two separate numbers.
+                let and = is(word(pieces[i]), "and") && !digitish(pieces[i - 1]) && !digitish(pieces[i + 1]);
+                if slash || and || joins(pieces[i]) {
+                    slashes += slash as usize;
+                    i += 1;
+                    continue;
+                }
             }
             break;
         }
@@ -263,8 +278,12 @@ pub fn scrub_transcript(line: &str) -> String {
                 || (i < pieces.len() && month(i, list))
                 || (i + 1 < pieces.len() && is(word(pieces[i]), "of") && month(i + 1, list))
         };
-        let dated = beside(MONTHS) || (beside(LOOSE_MONTHS) && (total >= 2 || has_digit));
-        if total >= MIN_DIGITS || dated {
+        // A month that is also a word or a name needs more than one number word beside it.
+        let before = start > 0 && month(start - 1, LOOSE_MONTHS);
+        let after = i < pieces.len() && month(i, LOOSE_MONTHS);
+        let of = i + 1 < pieces.len() && is(word(pieces[i]), "of") && month(i + 1, LOOSE_MONTHS);
+        let dated = beside(MONTHS) || of || (before && (total >= 2 || has_digit)) || (after && has_digit);
+        if total >= MIN_DIGITS || dated || slashes >= 2 {
             for p in &mut pieces[start..i] {
                 if weight(*p) > 0 {
                     *p = Piece::Hide(word(*p));
@@ -415,7 +434,11 @@ mod tests {
         // Dates said with slashes, and typed short.
         assert_eq!(t("zero one slash zero two slash nineteen ninety"), "# # slash # # slash # #");
         assert_eq!(t("dob 1/2/90 and 01-02-1990"), "dob #/#/## and ##-##-####");
+        assert_eq!(t("one slash two slash nineteen ninety"), "# slash # slash # #");
+        assert_eq!(t("call 555_010_0199 or 555:010:0199 or 555–010–0199"), "call ###_###_#### or ###:###:#### or ###–###–####");
         // Quantities are not identifiers.
+        assert_eq!(t("between 2018 and 2020"), "between 2018 and 2020");
+        assert_eq!(t("it was $1,200 and $3,400"), "it was $1,200 and $3,400");
         assert_eq!(t("one hundred twenty thousand dollars"), "one hundred twenty thousand dollars");
         assert_eq!(t("about two and a half years"), "about two and a half years");
     }
@@ -432,6 +455,9 @@ mod tests {
         assert_eq!(t("we met at the dot com office"), "we met at the dot com office");
         assert_eq!(t("i'll be at home"), "i'll be at home");
         assert_eq!(t("look at this"), "look at this");
+        assert_eq!(t("i'll be there at nine dot com"), "i'll be there at nine dot com");
+        assert_eq!(t("find us at example.com"), "find us at example.com");
+        assert_eq!(t("look at example.com"), "look at example.com");
     }
 
     #[test]
@@ -442,7 +468,12 @@ mod tests {
         assert_eq!(t("we march on one day"), "we march on one day");
         assert_eq!(t("born may 5th 1988"), "born may #th ####");
         assert_eq!(t("may second nineteen ninety"), "may # # #");
-        assert_eq!(t("june first"), "june #");
+        assert_eq!(t("july first"), "july #");
+        assert_eq!(t("the fifth of may"), "the # of may");
+        assert_eq!(t("just a second, April"), "just a second, April");
+        assert_eq!(t("Oh June, come here"), "Oh June, come here");
+        assert_eq!(t("in june one more time"), "in june one more time");
+        assert_eq!(t("she's twenty two, may I come in"), "she's twenty two, may I come in");
     }
 
     #[test]

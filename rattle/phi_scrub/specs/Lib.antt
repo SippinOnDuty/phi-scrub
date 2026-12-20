@@ -1,0 +1,140 @@
+-- What the scrubber does, and what SPEC.md's theorems say, as definitions.
+-- A byte is a number below 256, and a byte string is a list of them.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+pub from Rattle.std.specs.System.Io use Own, Transfers, all_calls
+from Rattle.std.specs.System.Io use Exchange, is_transfer
+from RattleLanguage.Options use all
+
+-- A digit is a byte `0` to `9`.
+abbrev pub is_digit : ℕ → Bool
+is_digit b = leb 48 b && leb b 57
+
+-- A separator is a space, `-`, `.`, `/`, `(` or `)`.
+abbrev pub is_sep : ℕ → Bool
+is_sep b = eqb b 32 || eqb b 45 || eqb b 46 || eqb b 47 || eqb b 40 || eqb b 41
+
+-- What a number span is made of.
+abbrev pub is_num : ℕ → Bool
+is_num b = is_digit b || is_sep b
+
+-- 1 for a digit, and 0 for any other byte.
+abbrev pub digit : ℕ → ℕ
+digit b = cond (is_digit b) 1 0
+
+-- How many bytes the run of digits and separators at the front has.
+abbrev pub run_len : List ℕ → ℕ
+run_len [] = 0
+run_len (x ∷ rest) = cond (is_num x) (suc (run_len rest)) 0
+
+-- How many digits that run holds.
+abbrev pub run : List ℕ → ℕ
+run [] = 0
+run (x ∷ rest) = cond (is_num x) (digit x + run rest) 0
+
+-- Each digit becomes `#` (35), if `masking`.
+abbrev pub mask_all : Bool → List ℕ → List ℕ
+mask_all _ [] = []
+mask_all masking (x ∷ rest) = cond (masking && is_digit x) 35 x ∷ mask_all masking rest
+
+-- `before` is how many digits the current span has to the left of this list.
+-- A digit becomes `#` if its whole span, left and right of it, holds 7 or more.
+abbrev pub scrub_from : ℕ → List ℕ → List ℕ
+scrub_from _ [] = []
+scrub_from before (x ∷ rest) =
+    cond (is_digit x && leb 7 (before + run (x ∷ rest))) 35 x
+    ∷ scrub_from (cond (is_num x) (before + digit x) 0) rest
+
+abbrev pub scrub : List ℕ → List ℕ
+scrub input = scrub_from 0 input
+
+-- The words of SPEC.md's theorems.
+
+abbrev pub count_digits : List ℕ → ℕ
+count_digits [] = 0
+count_digits (x ∷ rest) = digit x + count_digits rest
+
+abbrev pub all_num : List ℕ → Bool
+all_num [] = true
+all_num (x ∷ rest) = is_num x && all_num rest
+
+-- Theorem 2. Each byte is as it was, or it was a digit and is now `#`.
+abbrev pub OnlyDigitsChange : (input output : List ℕ) → Type 0
+OnlyDigitsChange input output =
+    (i x : ℕ) → get_elem? input i ≡ Some x
+    → (get_elem? output i ≡ Some x) ⊎ ((is_digit x ≡ true) × (get_elem? output i ≡ Some 35))
+
+-- Theorem 1. Any `count` bytes from index `start` that are all digits or separators hold fewer
+-- than 7 digits. A number span is such a stretch, so each has fewer than 7.
+abbrev pub NoLeak : (output : List ℕ) → Type 0
+NoLeak output =
+    (start count : ℕ) → all_num (take count (drop start output)) ≡ true
+    → count_digits (take count (drop start output)) < 7
+
+-- Theorem 4. Scrubbing again changes nothing.
+abbrev pub Idempotent : (output : List ℕ) → Type 0
+Idempotent output = scrub output ≡ output
+
+-- The list is empty, or its first byte is no digit or separator.
+abbrev pub starts_other : List ℕ → Bool
+starts_other [] = true
+starts_other (x ∷ _) = not (is_num x)
+
+-- Nothing, or bytes whose last is no digit or separator.
+abbrev pub EndsOther : List ℕ → Type 0
+EndsOther before =
+    (before ≡ []) ⊎ ((earlier : List ℕ) × (last : ℕ) × (before ≡ earlier ++ [ last ]) × (is_num last ≡ false))
+
+-- Theorem 6. Take any whole number span of the input: its bytes are all digits or separators,
+-- and no such byte touches it on either side. If it holds fewer than 7 digits, the output has
+-- the same bytes there.
+abbrev pub NoOverMasking : (input output : List ℕ) → Type 0
+NoOverMasking input output =
+    (before span after : List ℕ)
+    → input ≡ before ++ (span ++ after)
+    → EndsOther before
+    → all_num span ≡ true
+    → starts_other after ≡ true
+    → count_digits span < 7
+    → take (length span) (drop (length before) output) ≡ span
+
+-- ---- What the program claims of its system calls
+
+-- It has only read from descriptor 0 and written to descriptor 1. What it has written, and then
+-- `left`, is the scrubbed form of all that it has read.
+abbrev pub Lags : List Exchange → (left : List ℕ) → Type 0
+Lags calls left =
+    (read written : List ℕ) × Transfers 0 1 calls read written × (written ++ left ≡ scrub read)
+
+-- After every call: the output so far is the start of the scrubbed form of the input so far.
+abbrev pub Scrubbing : List Exchange → Type 0
+Scrubbing calls = (left : List ℕ) × Lags calls left
+
+-- A read that asked for bytes got none, which is the input's end, and each later call was a
+-- write to descriptor 1.
+abbrev pub SawEnd : List Exchange → Type 0
+SawEnd calls =
+    (earlier writes : List Exchange) × (last : Exchange)
+    × ((earlier ++ [ last ]) ++ writes ≡ calls)
+    × (is_transfer "read" 0 last ≡ true)
+    × (last.result ≡ pos 0)
+    × (all (is_transfer "write" 1) writes ≡ true)
+
+-- The input has ended, and the output is the scrubbed form of all of it.
+abbrev pub IsDone : List Exchange → Type 0
+IsDone calls = Lags calls [] × SawEnd calls
+
+abbrev pub Exits : (status : ℕ) → List Exchange → Type 0
+Exits status calls = ((status ≡ 0) × IsDone calls) ⊎ (status ≡ 1)

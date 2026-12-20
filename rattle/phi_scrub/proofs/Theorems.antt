@@ -1,0 +1,165 @@
+-- SPEC.md's theorems about `specs.scrub`, and the steps that `scrub`'s loop takes.
+
+from Rattle.phi_scrub.specs use
+    EndsOther, Idempotent, NoLeak, NoOverMasking, OnlyDigitsChange, all_num, count_digits, digit, is_digit, is_num, is_sep, mask_all, run,
+    run_len, scrub, scrub_from, starts_other
+from native.List use drop-drop, drop-nil, drop-take, take-nil
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev next_before : ℕ → ℕ → ℕ
+next_before before x = cond (is_num x) (before + digit x) 0
+
+-- ---- The loop's steps
+
+pub other_first : (x : ℕ) (rest : List ℕ)
+    → run_len (x ∷ rest) ≡ 0
+    → scrub_from 0 (x ∷ rest) ≡ x ∷ scrub_from 0 rest
+other_first x rest stops = grind
+
+pub step_other : (xs : List ℕ) (i x : ℕ)
+    → get_elem? xs i ≡ Some x
+    → run_len (drop i xs) ≡ 0
+    → scrub_from 0 (drop i xs) ≡ x ∷ scrub_from 0 (drop (i + 1) xs)
+step_other xs i x at stops =
+    grind only (drop_next xs i at, other_first x (drop (i + 1) xs), stops)
+
+pub split_run : (before : ℕ) (xs : List ℕ)
+    → scrub_from before xs
+      ≡ mask_all (leb 7 (before + run xs)) (take (run_len xs) xs) ++ scrub_from 0 (drop (run_len xs) xs)
+split_run _ [] = refl
+split_run before (x ∷ rest) = grind (split_run (before + digit x) rest)
+
+pub step_span : (xs : List ℕ) (i : ℕ)
+    → scrub_from 0 (drop i xs)
+      ≡ mask_all (leb 7 (run (drop i xs))) (drop i (take (i + run_len (drop i xs)) xs))
+        ++ scrub_from 0 (drop (i + run_len (drop i xs)) xs)
+step_span xs i =
+    grind only (split_run 0 (drop i xs), drop-take i (i + run_len (drop i xs)) xs,
+      drop-drop (run_len (drop i xs)) i xs)
+
+-- ---- Theorem 3: the length is the same
+
+pub length_from : (before : ℕ) (xs : List ℕ) → length (scrub_from before xs) ≡ length xs
+length_from _ [] = refl
+length_from before (x ∷ rest) = grind (length_from (next_before before x) rest)
+
+pub length_kept : (input : List ℕ) → length (scrub input) ≡ length input
+length_kept input = length_from 0 input
+
+-- ---- Theorem 2: only digits change
+
+pub only_digits_from : (before : ℕ) (xs : List ℕ) → OnlyDigitsChange xs (scrub_from before xs)
+only_digits_from _ [] i x at = absurd (grind_qf only at)
+only_digits_from before (y ∷ rest) zero x at = grind
+only_digits_from before (y ∷ rest) (suc i) x at = only_digits_from (next_before before y) rest i x at
+
+pub only_digits_change : (input : List ℕ) → OnlyDigitsChange input (scrub input)
+only_digits_change input = only_digits_from 0 input
+
+-- ---- Theorem 1: no leak
+
+-- A stretch at the front of the output that is all digits and separators lies in the input's
+-- first run. If it has a digit, that digit was kept, so its span is short.
+front_from : (before : ℕ) (xs : List ℕ) (count : ℕ)
+    → all_num (take count (scrub_from before xs)) ≡ true
+    → (count_digits (take count (scrub_from before xs)) ≤ run xs)
+      × (0 < count_digits (take count (scrub_from before xs)) → before + run xs < 7)
+front_from _ _ zero _ = (omega, λ some. absurd (omega only some))
+front_from _ [] (suc _) _ = (omega, λ some. absurd (omega only some))
+front_from before (x ∷ rest) (suc count) all =
+    let tail : all_num (take count (scrub_from (next_before before x) rest)) ≡ true = grind in
+    let known = front_from (next_before before x) rest count tail in
+    (grind, λ some. grind)
+
+window_from : (before : ℕ) (xs : List ℕ) (start count : ℕ)
+    → all_num (take count (drop start (scrub_from before xs))) ≡ true
+    → count_digits (take count (drop start (scrub_from before xs))) < 7
+window_from before xs zero count all =
+    let known = front_from before xs count all in grind
+window_from _ [] (suc _) zero _ = omega
+window_from _ [] (suc _) (suc _) _ = omega
+window_from before (x ∷ rest) (suc start) count all =
+    window_from (next_before before x) rest start count all
+
+pub no_leak : (input : List ℕ) → NoLeak (scrub input)
+no_leak input start count all = window_from 0 input start count all
+
+-- ---- Theorem 4: idempotent
+
+run_shrinks : (before : ℕ) (xs : List ℕ) → run (scrub_from before xs) ≤ run xs
+run_shrinks _ [] = omega
+run_shrinks before (x ∷ rest) = grind (run_shrinks (next_before before x) rest)
+
+again_from : (again before : ℕ) (xs : List ℕ)
+    → again ≤ before
+    → scrub_from again (scrub_from before xs) ≡ scrub_from before xs
+again_from _ _ [] _ = refl
+again_from again before (x ∷ rest) le =
+    let first = cond (is_digit x && leb 7 (before + run (x ∷ rest))) 35 x in
+    let still : next_before again first ≤ next_before before x = grind in
+    grind (again_from (next_before again first) (next_before before x) rest still,
+      run_shrinks (next_before before x) rest)
+
+pub idempotent : (input : List ℕ) → Idempotent (scrub input)
+idempotent input = again_from 0 0 input omega
+
+-- ---- Theorem 6: no over-masking
+
+run_of_span : (span after : List ℕ)
+    → all_num span ≡ true
+    → starts_other after ≡ true
+    → run (span ++ after) ≡ count_digits span
+run_of_span [] [] _ _ = refl
+run_of_span [] (_ ∷ _) _ other = grind
+run_of_span (x ∷ span) after all other =
+    let tail : all_num span ≡ true = grind in
+    grind (run_of_span span after tail other)
+
+span_kept : (before : ℕ) (span after : List ℕ)
+    → all_num span ≡ true
+    → starts_other after ≡ true
+    → before + count_digits span < 7
+    → take (length span) (scrub_from before (span ++ after)) ≡ span
+span_kept _ [] _ _ _ _ = refl
+span_kept before (x ∷ span) after all other few =
+    let tail : all_num span ≡ true = grind in
+    let fewer : next_before before x + count_digits span < 7 = grind in
+    grind (span_kept (next_before before x) span after tail other fewer,
+      run_of_span span after tail other)
+
+after_other : (before : ℕ) (earlier : List ℕ) (last : ℕ) (rest : List ℕ)
+    → is_num last ≡ false
+    → drop (length (earlier ++ [ last ])) (scrub_from before ((earlier ++ [ last ]) ++ rest))
+      ≡ scrub_from 0 rest
+after_other _ [] _ _ other = grind
+after_other before (x ∷ earlier) last rest other =
+    after_other (next_before before x) earlier last rest other
+
+pub no_over_masking : (input : List ℕ) → NoOverMasking input (scrub input)
+no_over_masking input before span after is (inl none) all other few =
+    let whole : input ≡ span ++ after = is ∙ ap (λ front. front ++ (span ++ after)) none in
+    let kept = span_kept 0 span after all other (omega only few) in
+    let here : drop (length before) (scrub input) ≡ scrub_from 0 (span ++ after) =
+      ap (λ front. drop (length front) (scrub input)) none ∙ ap (scrub_from 0) whole in
+    ap (take (length span)) here ∙ kept
+no_over_masking input before span after is (inr (earlier, last, ends, not_num)) all other few =
+    let whole : input ≡ (earlier ++ [ last ]) ++ (span ++ after) =
+      is ∙ ap (λ front. front ++ (span ++ after)) ends in
+    let kept = span_kept 0 span after all other (omega only few) in
+    let here : drop (length before) (scrub input) ≡ scrub_from 0 (span ++ after) =
+      ap (λ front. drop (length front) (scrub input)) ends
+      ∙ ap (λ bytes. drop (length (earlier ++ [ last ])) (scrub_from 0 bytes)) whole
+      ∙ after_other 0 earlier last (span ++ after) not_num in
+    ap (take (length span)) here ∙ kept

@@ -38,4 +38,4 @@ A US phone number has 10 digits, or 7 without the area code. An SSN has 9. A ful
 
 ## Trust
 
-A machine-checked proof of these theorems is being written in Rattle. When it lands, it will end at Rattle's model of x86 and Linux, and Rattle's front end and proof assistant are trusted, not proven. Until then the theorems are checked by random testing only.
+All six theorems are machine-checked for the Rattle program in `rattle/phi_scrub`. See `rattle/PROOF.md`. The proof ends at Rattle's model of x86 and Linux. Rattle's front end and its proof assistant are trusted, not proven, and Rattle is a research preview. The Rust crate is a second implementation of the same rule, checked against these theorems by random testing and against the Rattle program by shared vectors.
