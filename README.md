@@ -28,6 +28,19 @@ do you take aetna
 - **The core rule is proven, not just tested.** It's about twenty lines with a written spec. A copy of it written in [Rattle](https://github.com/anthropics/rattle), Anthropic's verified language, comes with a machine-checked proof of all six spec rules. The proof and its limits are in [rattle/PROOF.md](rattle/PROOF.md).
 - **No dependencies.** The library is plain Rust and builds anywhere Rust does.
 
+## What people use it for
+
+- **Fine-tuning and eval data.** Clean transcripts before they become training data, so a model can't learn a caller's phone number and repeat it.
+- **Sending transcripts to an AI.** Scrub before the summary, the QA score or the sentiment pass, so the identifiers never leave your side.
+- **Logs and error tracking.** Run it on anything you log, so a phone number in a transcript doesn't end up in a debugging tool or a vendor's dashboard.
+- **Analytics and search.** Mine what callers ask without their numbers riding along. We used it on more than 500,000 calls.
+- **Sharing samples.** Transcripts in a demo, a bug report, or a handoff to a contractor.
+- **QA and coaching.** Reviewers read real calls without seeing the caller's contact details.
+- **Anywhere numbers are said over the phone.** Card numbers, account numbers and member IDs fall under the same rule, so it fits banks, insurers and collections as well as healthcare.
+- **The live path.** It's fast enough to mask a transcript before it's shown on a screen or stored.
+
+It removes numbers and emails, not names. For training data, pair it with a name step.
+
 ## What it catches
 
 | In the text | Out |
@@ -97,6 +110,24 @@ let mut buf = b"ssn 000-00-0000".to_vec();
 phi_scrub::scrub_core_in_place(&mut buf);
 assert_eq!(buf, b"ssn ###-##-####");
 ```
+
+## Rust and Rattle
+
+| | Rust | Rattle |
+| --- | --- | --- |
+| Core rule (typed numbers) | Yes | Yes, machine-proven |
+| Spoken numbers, dates, emails | Yes | In progress |
+| Runs on | Anywhere Rust builds | x86-64 Linux |
+| Use it as | A library or a command line tool | A command line tool: text in, text out |
+| Status | Use this one | Research preview. The Rattle team says not to use Rattle in production yet. |
+
+The Rattle program is in [rattle/phi_scrub](rattle/phi_scrub). To build it, copy that folder into a [Rattle](https://github.com/anthropics/rattle) checkout at `rattle/tests/programs/phi_scrub` and run `bazel build //tests/programs/phi_scrub` from the `rattle` directory. Then:
+
+```
+bazel-bin/tests/programs/phi_scrub/phi_scrub < typed.txt > clean.txt
+```
+
+It gives the same bytes as `phi-scrub --core`.
 
 ## Two layers, and how far to trust each
 
