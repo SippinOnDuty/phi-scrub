@@ -67,7 +67,7 @@ $ echo "he's been using for two or three years, no one knew" | phi-scrub --stric
 he's been using for # or # years, no one knew
 ```
 
-One thing holds for every input in strict mode: no digit is left in the output. Number words go too. The few that are usually not numbers ("no one", "oh well", "one second", "at first") stay unless a number sits beside them.
+One thing holds for every input in strict mode: no digit is left in the output, in any script. Number words go too. The few that are usually not numbers ("no one", "oh well", "one second", "at first") stay unless a number sits beside them.
 
 ## Training mode: names go too
 
@@ -82,13 +82,17 @@ Agent: I saw the pain that caused, and I'm glad you called. Can I get a good cal
 
 It doesn't try to recognise names, because that's the approach that misses the unusual ones. It keeps a closed list of about 8,300 ordinary words, with common first names, last names and city names taken out, and hides everything else. A name goes whatever its spelling or capitals. So does any other unusual word: a drug brand, a company, a typo.
 
-Two things hold for every input: no digit is left, and every word left is on the list.
+Two things hold for every input: no digit is left, and every word left is on the list (apart from the marks `[x]`, `[email]` and an ordinal ending like `#th`).
 
-What still gets through: a name that is also an ordinary word. "Hope", "Page", "Star" and "Bill" are on the list because people say them all day. Common ones that are mostly names ("Grace", "Rose", "Mark", "Brown", "King", "Young") are off it, so sentences that use those as words lose them. US states are shown, apart from the ones that double as names (Georgia, Virginia, Carolina). Training mode is one-way: what's hidden is gone.
+What still gets through:
+
+- **Names built from everyday words.** A facility ("New Hope Recovery", "Memorial Hospital"), a street ("Main Street", "Long Lake Drive"), a city ("Salt Lake City", "Little Rock"). Every word in them is ordinary, so they show. If your data is full of these, add your own list on top.
+- **A name spelled out in radio letters.** "Golf echo november echo" shows, because those are ordinary words.
+- **A name that is also an ordinary word.** "Hope", "Page", "Star" and "Will" are on the list because people say them all day. Common ones that are mostly names ("Grace", "Rose", "Mark", "Brown", "King", "Young") are off it, so sentences that use those as words lose them. US states are shown, apart from the ones that double as names (Georgia, Virginia, Carolina, Washington and a few more). Training mode is one-way: what's hidden is gone.
 
 ## What it doesn't catch
 
-These are about the default mode. Strict and training modes close the number gaps below.
+These are about the default mode. Strict and training modes close the short-number and date gaps below. Training mode closes the name gap.
 
 Be clear-eyed about this before you rely on it.
 

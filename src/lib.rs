@@ -304,7 +304,11 @@ pub fn scrub_transcript(line: &str) -> String {
             Piece::Gone => {}
         }
     }
-    out
+    // Joining words with single spaces can pull digits together that tabs kept apart:
+    // "123<tab>(<tab>4567". Run the core rule once more, so its no-leak rule holds for what we return.
+    let mut bytes = out.into_bytes();
+    scrub_core_in_place(&mut bytes);
+    String::from_utf8(bytes).expect("masking digits keeps text valid")
 }
 
 /// Number words that are more often not a number: "no one", "oh no", "one second", "at first".
@@ -313,24 +317,56 @@ const SOMETIMES: &[&str] = &["one", "o", "oh", "double", "triple", "first", "sec
 /// Sizes. Masked in strict mode when a number sits right beside them.
 const SIZES: &[&str] = &["hundred", "thousand", "million", "billion"];
 
+/// A number word that is always a number: not one of the maybes.
+fn firm(part: &str) -> bool {
+    let part = part.strip_suffix("'s").or_else(|| part.strip_suffix("’s")).unwrap_or(part);
+    (in_list(part, ONES) || in_list(part, TENS) || in_list(part, SIZES)) && !in_list(part, SOMETIMES)
+}
+
+/// Does a hyphenated or possessive word hold a firm number? "forty-five-year-old", "twelve's".
+fn firm_parts(word: &str) -> bool {
+    word.split('-').any(firm)
+}
+
+/// Write a compound with its firm number parts masked: "forty-five-year-old" becomes "#-#-year-old".
+fn hide_parts(w: &str, out: &mut String) {
+    let lead = w.len() - w.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '#').len();
+    let body = bare(w);
+    out.push_str(&w[..lead]);
+    for (n, part) in body.split('-').enumerate() {
+        if n > 0 {
+            out.push('-');
+        }
+        if firm(part) {
+            out.push('#');
+            if part.ends_with("'s") || part.ends_with("’s") {
+                out.push_str("'s");
+            }
+        } else {
+            out.push_str(part);
+        }
+    }
+    out.push_str(&w[lead + body.len()..]);
+}
+
 /// Strict mode: everything `scrub_transcript` does, then every number that is left goes too.
 /// ZIP codes, years, ages, amounts, house numbers, short codes. Built for training data,
 /// where a stray number is a risk and its value is not needed.
 ///
-/// One thing holds for every input: no ASCII digit is left in the output.
+/// One thing holds for every input: no digit is left in the output, in any script.
 pub fn scrub_strict(line: &str) -> String {
     let first = scrub_transcript(line);
     let words: Vec<&str> = first.split(' ').collect();
     // Class of each word: 0 not a number, 1 maybe a number ("one", "oh", "second"), 2 a size ("hundred"), 3 a number.
     let class = |w: &str| -> u8 {
         let b = bare(w);
-        if w.bytes().any(|c| c.is_ascii_digit() || c == MASK) {
+        if w.chars().any(|c| c.is_numeric() || c == '#') {
             3
         } else if in_list(b, SIZES) {
             2
         } else if in_list(b, SOMETIMES) {
             1
-        } else if number_weight(w) > 0 {
+        } else if number_weight(w) > 0 || firm_parts(b) {
             3
         } else {
             0
@@ -351,7 +387,12 @@ pub fn scrub_strict(line: &str) -> String {
         // a real number, or a maybe and a size together ("one hundred").
         let start = n;
         let (mut sure, mut maybe, mut size) = (false, false, false);
+        // "oh one oh one": two or more digit words in a row are a number even with nothing firmer beside them.
+        let mut digit_maybes = 0;
         while n < words.len() && class(words[n]) > 0 {
+            if in_list(bare(words[n]), &["one", "o", "oh", "double", "triple"]) {
+                digit_maybes += 1;
+            }
             match class(words[n]) {
                 1 => maybe = true,
                 2 => size = true,
@@ -359,15 +400,22 @@ pub fn scrub_strict(line: &str) -> String {
             }
             n += 1;
         }
-        let all = sure || (maybe && size);
+        // "may second", "the first of june": a maybe beside a month is a date.
+        let month = |k: usize| in_list(bare(words[k]), MONTHS) || in_list(bare(words[k]), LOOSE_MONTHS);
+        let dated = (start > 0 && month(start - 1)) || (n < words.len() && month(n)) || (n + 1 < words.len() && is(words[n], "of") && month(n + 1));
+        let all = sure || (maybe && size) || dated || digit_maybes >= 2;
         for w in &words[start..n] {
             if !out.is_empty() || start > 0 {
                 out.push(' ');
             }
-            if w.bytes().any(|c| c.is_ascii_digit()) {
-                out.extend(w.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }));
+            // Digits in any script: fullwidth, Arabic-Indic, superscripts.
+            if w.chars().any(char::is_numeric) {
+                out.extend(w.chars().map(|c| if c.is_numeric() { '#' } else { c }));
             } else if w.contains('#') || !(all || class(w) == 3) {
                 out.push_str(w);
+            } else if number_weight(w) == 0 {
+                // "forty-five-year-old", "twelve's": mask the number parts, keep the rest.
+                hide_parts(w, &mut out);
             } else {
                 hide(w, &mut out);
             }
@@ -414,7 +462,19 @@ fn everyday_word(word: &str) -> bool {
         return true;
     }
     let base = lower.strip_suffix("'s").unwrap_or(&lower);
-    !base.is_empty() && base.split('-').all(|p| everyday().contains(p))
+    // A firm number word never counts as everyday here: strict mode has already masked the ones it should.
+    !base.is_empty() && base.split('-').all(|p| everyday().contains(p) && !firm(p))
+}
+
+/// A mask the earlier passes wrote: ASCII only, `#` and punctuation, and at most an ordinal
+/// ending straight after a `#`, as in `###-##-####` or `#th`.
+fn is_mask(core: &str) -> bool {
+    if !core.is_ascii() || !core.contains('#') {
+        return false;
+    }
+    let lower = core.to_ascii_lowercase();
+    let body = ["#st", "#nd", "#rd", "#th"].iter().find(|e| lower.ends_with(*e)).map_or(lower.as_str(), |_| &lower[..lower.len() - 2]);
+    !body.bytes().any(|b| b.is_ascii_alphanumeric())
 }
 
 /// What a hidden word becomes in training mode.
@@ -422,7 +482,7 @@ pub const HIDDEN: &str = "[x]";
 
 /// Training mode: strict mode, then every word that is not everyday English becomes `[x]`.
 ///
-/// It does not try to recognise names. It keeps a closed list of about 8,000 ordinary words,
+/// It does not try to recognise names. It keeps a closed list of about 8,300 ordinary words,
 /// with common first names, last names and city names taken out, and hides everything else.
 /// So a name goes whatever its spelling or capitals, and so does any other unusual word.
 ///
@@ -443,8 +503,7 @@ pub fn scrub_training(line: &str) -> String {
             (lead, core, tail) = ("", piece, "");
         }
         // A mask the earlier passes wrote: only `#`, punctuation, and at most an ordinal ending.
-        let letters: String = core.chars().filter(|c| c.is_alphanumeric()).collect();
-        let mask = core.contains('#') && matches!(letters.to_ascii_lowercase().as_str(), "" | "st" | "nd" | "rd" | "th");
+        let mask = is_mask(core);
         out.push_str(lead);
         if core.is_empty() || mask || everyday_word(&core.replace('’', "'")) {
             out.push_str(core);
@@ -643,6 +702,13 @@ mod tests {
             ("give me one second", "give me one second"),
             ("at first i thought so", "at first i thought so"),
             ("hundreds of people", "hundreds of people"),
+            ("zip oh one oh one oh", "zip # # # # #"),
+            ("one one one and double one", "# # # and # #"),
+            ("a forty-five-year-old with a sixteen-year-old", "a #-#-year-old with a #-year-old"),
+            ("a two-hundred-dollar fee, unit-five, twelve's fine", "a #-#-dollar fee, unit-#, #'s fine"),
+            ("one-on-one time, second-hand, first-class", "one-on-one time, second-hand, first-class"),
+            ("may second, or the first of june", "may #, or the # of june"),
+            ("room \u{FF11}\u{FF12}\u{FF13} and \u{0663}\u{0664} x\u{00B2}", "room ### and ## x#"),
             ("a hundred people, one hundred people", "a hundred people, # # people"),
             ("do you take aetna", "do you take aetna"),
         ] {
@@ -650,7 +716,7 @@ mod tests {
         }
         // No digit survives, whatever the input.
         let mut seed: u64 = 0x9E3779B97F4A7C15;
-        let alphabet: Vec<char> = "0123456789 -./()_:,#abotxfs@é\t".chars().collect();
+        let alphabet: Vec<char> = "0123456789 -./()_:,#abotxfs@é\t\u{FF11}\u{0663}\u{00B2}\u{00BD}".chars().collect();
         for _ in 0..50_000 {
             let mut line = String::new();
             seed ^= seed << 13;
@@ -663,7 +729,7 @@ mod tests {
                 line.push(alphabet[((seed >> 8) as usize + k as usize) % alphabet.len()]);
             }
             let out = scrub_strict(&line);
-            assert!(!out.bytes().any(|b| b.is_ascii_digit()), "{line:?} -> {out:?}");
+            assert!(!out.chars().any(char::is_numeric), "{line:?} -> {out:?}");
         }
     }
 
@@ -681,6 +747,8 @@ mod tests {
             ("my sister georgia is in virginia", "my sister [x] is in [x]"),
             ("\u{1F1F0}\u{1F1E6} called", "[x] called"),
             ("#smith and [email]smith", "[x] and [[x]"),
+            ("5\u{1F1F0}\u{1F1E6}\u{1F1FE} and 5s.t and #\u{1F1F0}#", "[x] and [x] and [x]"),
+            ("she is forty-five, he is twelve", "she is #-#, he is #"),
         ] {
             assert_eq!(scrub_training(line), want, "{line}");
         }
@@ -705,6 +773,26 @@ mod tests {
                 let ordinal = ["st", "nd", "rd", "th"].contains(&word);
                 assert!(word.is_empty() || ordinal || everyday_word(word), "{line:?} -> {out:?} ({word:?})");
             }
+        }
+    }
+
+    #[test]
+    fn the_core_rule_holds_for_transcript_output() {
+        assert_eq!(scrub_transcript("123\t(\t(\t4567"), "### ( ( ####");
+        assert_eq!(scrub_transcript("call 555\t010\t0199 now"), "call ### ### #### now");
+        // Whatever goes in, no run of digits and separators in the output holds 7 or more digits.
+        let mut seed: u64 = 0xD1B54A32D192ED03;
+        let alphabet: Vec<char> = "0123456789 -./()\t\u{a0},_:ab".chars().collect();
+        for _ in 0..100_000 {
+            let mut line = String::new();
+            for _ in 0..30 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                line.push(alphabet[(seed >> 9) as usize % alphabet.len()]);
+            }
+            let out = scrub_transcript(&line);
+            assert_eq!(scrub_core(out.as_bytes()), out.as_bytes(), "{line:?} -> {out:?}");
         }
     }
 

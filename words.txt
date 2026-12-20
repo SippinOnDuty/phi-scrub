@@ -1282,7 +1282,6 @@ chorus
 chose
 chosen
 christ
-christian
 christians
 christmas
 chrome
@@ -1901,7 +1900,6 @@ dad
 daddy
 daily
 dairy
-dakota
 damage
 damaged
 damages
@@ -3734,7 +3732,6 @@ independently
 index
 indexed
 indexes
-india
 indian
 indiana
 indians
@@ -4043,7 +4040,6 @@ keeps
 kelkoo
 keno
 kentucky
-kenya
 kept
 kernel
 key
