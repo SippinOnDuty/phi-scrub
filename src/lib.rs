@@ -307,6 +307,75 @@ pub fn scrub_transcript(line: &str) -> String {
     out
 }
 
+/// Number words that are more often not a number: "no one", "oh no", "one second", "at first".
+/// Strict mode masks them only when another number sits right beside them.
+const SOMETIMES: &[&str] = &["one", "o", "oh", "double", "triple", "first", "second"];
+/// Sizes. Masked in strict mode when a number sits right beside them.
+const SIZES: &[&str] = &["hundred", "thousand", "million", "billion"];
+
+/// Strict mode: everything `scrub_transcript` does, then every number that is left goes too.
+/// ZIP codes, years, ages, amounts, house numbers, short codes. Built for training data,
+/// where a stray number is a risk and its value is not needed.
+///
+/// One thing holds for every input: no ASCII digit is left in the output.
+pub fn scrub_strict(line: &str) -> String {
+    let first = scrub_transcript(line);
+    let words: Vec<&str> = first.split(' ').collect();
+    // Class of each word: 0 not a number, 1 maybe a number ("one", "oh", "second"), 2 a size ("hundred"), 3 a number.
+    let class = |w: &str| -> u8 {
+        let b = bare(w);
+        if w.bytes().any(|c| c.is_ascii_digit() || c == MASK) {
+            3
+        } else if in_list(b, SIZES) {
+            2
+        } else if in_list(b, SOMETIMES) {
+            1
+        } else if number_weight(w) > 0 {
+            3
+        } else {
+            0
+        }
+    };
+    let mut out = String::with_capacity(first.len());
+    let mut n = 0;
+    while n < words.len() {
+        if class(words[n]) == 0 {
+            if n > 0 {
+                out.push(' ');
+            }
+            out.push_str(words[n]);
+            n += 1;
+            continue;
+        }
+        // A run of number-like words. The maybes and sizes go when something in the run settles it:
+        // a real number, or a maybe and a size together ("one hundred").
+        let start = n;
+        let (mut sure, mut maybe, mut size) = (false, false, false);
+        while n < words.len() && class(words[n]) > 0 {
+            match class(words[n]) {
+                1 => maybe = true,
+                2 => size = true,
+                _ => sure = true,
+            }
+            n += 1;
+        }
+        let all = sure || (maybe && size);
+        for w in &words[start..n] {
+            if !out.is_empty() || start > 0 {
+                out.push(' ');
+            }
+            if w.bytes().any(|c| c.is_ascii_digit()) {
+                out.extend(w.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }));
+            } else if w.contains('#') || !(all || class(w) == 3) {
+                out.push_str(w);
+            } else {
+                hide(w, &mut out);
+            }
+        }
+    }
+    out
+}
+
 /// Write a number word masked. Digits become `#` one for one. A spelled number becomes one `#`.
 fn hide(w: &str, out: &mut String) {
     let lead = w.len() - w.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '#').len();
@@ -474,6 +543,48 @@ mod tests {
         assert_eq!(t("Oh June, come here"), "Oh June, come here");
         assert_eq!(t("in june one more time"), "in june one more time");
         assert_eq!(t("she's twenty two, may I come in"), "she's twenty two, may I come in");
+    }
+
+    #[test]
+    fn strict_mode_leaves_no_number() {
+        for (line, want) in [
+            ("zip 90210 in 2019", "zip ##### in ####"),
+            ("she's 34 and lives at 12 oak street apt 4b", "she's ## and lives at ## oak street apt #b"),
+            ("he's been using for two or three years", "he's been using for # or # years"),
+            ("i'm forty", "i'm #"),
+            ("a thirty day program", "a # day program"),
+            ("it cost one hundred twenty thousand dollars", "it cost # # # # dollars"),
+            ("nine oh two one oh", "# # # # #"),
+            ("code 12 34, pin four four one", "code ## ##, pin # # #"),
+            ("my number is 555-010-0199", "my number is ###-###-####"),
+            ("email pat dot doe at example dot com", "email [email]"),
+            // Not numbers here, so they stay.
+            ("no one told me, oh well", "no one told me, oh well"),
+            ("give me one second", "give me one second"),
+            ("at first i thought so", "at first i thought so"),
+            ("hundreds of people", "hundreds of people"),
+            ("a hundred people, one hundred people", "a hundred people, # # people"),
+            ("do you take aetna", "do you take aetna"),
+        ] {
+            assert_eq!(scrub_strict(line), want, "{line}");
+        }
+        // No digit survives, whatever the input.
+        let mut seed: u64 = 0x9E3779B97F4A7C15;
+        let alphabet: Vec<char> = "0123456789 -./()_:,#abotxfs@é\t".chars().collect();
+        for _ in 0..50_000 {
+            let mut line = String::new();
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            for k in 0..(seed % 40) {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                line.push(alphabet[((seed >> 8) as usize + k as usize) % alphabet.len()]);
+            }
+            let out = scrub_strict(&line);
+            assert!(!out.bytes().any(|b| b.is_ascii_digit()), "{line:?} -> {out:?}");
+        }
     }
 
     #[test]

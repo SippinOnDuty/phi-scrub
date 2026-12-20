@@ -39,7 +39,7 @@ do you take aetna
 - **Anywhere numbers are said over the phone.** Card numbers, account numbers and member IDs fall under the same rule, so it fits banks, insurers and collections as well as healthcare.
 - **The live path.** It's fast enough to mask a transcript before it's shown on a screen or stored.
 
-It removes numbers and emails, not names. For training data, pair it with a name step.
+It removes numbers and emails, not names. For training data, use `--strict` and pair it with a name step.
 
 ## What it catches
 
@@ -54,6 +54,20 @@ It removes numbers and emails, not names. For training data, pair it with a name
 | Emails: `pat.doe@example.com` | `[email]` |
 | Spoken emails: `pat dot doe at example dot com` | `[email]` |
 | Any run of 7 or more digits split by spaces, `-`, `.`, `/`, `_`, `:`, commas, round brackets or long dashes | masked |
+
+## Strict mode, for training data
+
+By default a ZIP code, a year, an age and "two or three years" stay readable, because people reading a transcript need them. A model you're fine-tuning doesn't. `--strict` masks every number that's left:
+
+```
+$ echo "she's 34, zip 90210, sober since 2019, call 555-010-0199" | phi-scrub --strict
+she's ##, zip #####, sober since ####, call ###-###-####
+
+$ echo "he's been using for two or three years, no one knew" | phi-scrub --strict
+he's been using for # or # years, no one knew
+```
+
+One thing holds for every input in strict mode: no digit is left in the output. Number words go too. The few that are usually not numbers ("no one", "oh well", "one second", "at first") stay unless a number sits beside them.
 
 ## What it doesn't catch
 
@@ -96,6 +110,7 @@ Command line, one line in and one line out:
 ```
 cargo install --git https://github.com/SippinOnDuty/phi-scrub
 phi-scrub < transcript.txt > clean.txt
+phi-scrub --strict < transcript.txt # every number goes: ZIPs, years, ages, amounts
 phi-scrub --core < typed.txt        # only the core digit rule: same bytes out, digits masked
 ```
 
@@ -104,6 +119,9 @@ Library:
 ```rust
 let clean = phi_scrub::scrub_transcript("my number is five five five oh one zero oh one nine nine");
 assert_eq!(clean, "my number is # # # # # # # # # #");
+
+let strict = phi_scrub::scrub_strict("she's 34 and sober since 2019");
+assert_eq!(strict, "she's ## and sober since ####");
 
 // The core rule works on raw bytes, in place, with no allocation.
 let mut buf = b"ssn 000-00-0000".to_vec();
@@ -117,6 +135,7 @@ assert_eq!(buf, b"ssn ###-##-####");
 | --- | --- | --- |
 | Core rule (typed numbers) | Yes | Yes, machine-proven |
 | Spoken numbers, dates, emails | Yes | In progress |
+| Strict mode | Yes | In progress |
 | Runs on | Anywhere Rust builds | x86-64 Linux |
 | Use it as | A library or a command line tool | A command line tool: text in, text out |
 | Status | Use this one | Research preview. The Rattle team says not to use Rattle in production yet. |
